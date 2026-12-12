@@ -16,7 +16,9 @@ import {
   useUpdateUserRoleMutation,
   useDeleteUserMutation,
   type AdminUserRow,
+  type PaginatedUsersResponse,
 } from "@/hooks/queries";
+import type { AdminUsersParams } from "@/utils/admin-params";
 
 export type UserRow = AdminUserRow;
 export type SortKey =
@@ -24,21 +26,14 @@ export type SortKey =
 export type FilterVerified = "all" | "verified" | "unverified";
 
 export function useUsersManagement(
-  page: number,
-  search: string,
-  verified: string,
-  sortBy: string,
-  sortDir: string,
+  params: AdminUsersParams,
+  initialData?: PaginatedUsersResponse,
 ) {
   const isAdmin = useAuthStore((s) => s.user?.isAdmin ?? false);
-  const { data, isLoading, isFetching, error, refetch } = useAdminUsersQuery({
-    page,
-    limit: 20,
-    search,
-    verified: verified === "all" ? undefined : verified,
-    sortBy,
-    sortDir,
-  });
+  const { data, isLoading, error, refetch } = useAdminUsersQuery(
+    params,
+    initialData,
+  );
   const toggleVerifyMutation = useToggleUserVerifyMutation();
   const updateRoleMutation = useUpdateUserRoleMutation();
   const deleteMutation = useDeleteUserMutation();
@@ -103,7 +98,8 @@ export function useUsersManagement(
     users: data?.users ?? [],
     total: data?.total ?? 0,
     totalPages: data?.totalPages ?? 0,
-    loading: isLoading || isFetching,
+    // Only the very first load (no server data) shows the skeleton.
+    loading: isLoading,
     error: error?.message ?? null,
     selectedUser,
     setSelectedUser,

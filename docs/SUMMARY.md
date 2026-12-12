@@ -60,7 +60,7 @@ RSC Page (src/app/) ──renders──▶ XxxClient.tsx (Client Orchestrator)
 | **3. Hooks & Stores**      | `src/hooks/`, `src/stores/`       | Query keys, mutation functions, client persistence logic       | JSX presentation markup, direct DOM mutations  |
 | **4. Presentational**      | `src/components/*`                | Pure visual JSX, Framer Motion animations, prop callbacks      | Store or hook imports (even if `"use client"`) |
 
-- **Server-to-Client Hydration:** Server pages pass `initialData` into client orchestrators to eliminate client-side fetching waterfalls and ensure instant first-render displays.
+- **Server-to-Client Hydration:** Server pages pass `initialData` into client orchestrators to eliminate client-side fetching waterfalls and ensure instant first-render displays. This applies to the admin console too: each admin list page (`/admin/orders`, `/users`, `/inventory`, `/activity`, `/dashboard`) resolves its URL filters inside `<Suspense>`, loads the first page through `@/utils/admin-queries.server`, and seeds the matching React Query key. Those same query functions back the `/api/admin/*` route handlers, so the SSR payload and the API cannot diverge, and `@/utils/admin-params` keeps the query key identical on both sides.
 - **Streaming & Suspense Boundaries:** The root layout wraps `AuthInitializer` in `<Suspense fallback={null}>` so session verification never blocks initial HTML streaming. Checkout success wraps query consumers in `<Suspense>` to prevent whole-page CSR bailouts.
 
 ---
@@ -121,7 +121,7 @@ The App Router tree is partitioned into four explicit route groups:
   - _Public Read:_ `/api/products*`, `/api/categories`, `/api/editorial`, `/api/landing` (cached via Next.js 16 `'use cache'`).
   - _Public Mutation:_ `/api/checkout/session`, `/api/newsletter` (rate-limited via DB sliding-window).
   - _Session-Authed:_ `/api/auth/[...all]`, `/api/auth/role`, `/api/orders` (customer history or guest lookup).
-  - _Admin-Guarded:_ `/api/admin/*` including `/api/admin/media` for image uploads (require admin role level 10 + audit logging).
+  - _Admin-Guarded:_ `/api/admin/*` including `/api/admin/media` for image uploads (require admin role level 10 + audit logging). The list endpoints are thin wrappers over `@/utils/admin-queries.server`, which the admin pages call directly during SSR.
   - _Webhooks:_ `/api/webhooks/lemonsqueezy` (cryptographic HMAC-SHA256 signature verification).
 - **Caching Backbone:** Public endpoints leverage Next.js 16 `'use cache'` paired with `cacheLife({ stale, revalidate })` and `cacheTag(...)`: `landing` (60s), `products` (300s), `categories` (300s), `editorial` (600s).
 - **Cache Invalidation:** Admin catalog mutations immediately invalidate server caches via `revalidateTag('products', { expire: 0 })` and `revalidateTag('landing', { expire: 0 })`.

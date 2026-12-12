@@ -22,6 +22,13 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),
+      /*
+       * `server-only` throws unless it is resolved with the `react-server`
+       * condition. Vitest does not set that condition, so point the import at
+       * the package's no-op build; the modules that use it are still exercised
+       * through their mocked dependencies.
+       */
+      "server-only": path.resolve(__dirname, "node_modules/server-only/empty.js"),
     },
   },
 });
