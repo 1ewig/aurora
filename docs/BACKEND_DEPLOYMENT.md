@@ -1,13 +1,13 @@
 # Backend Deployment Guide
 
-This guide walks you through deploying the Aurora backend to a **new** InsForge project from scratch — no existing data to migrate, just a fresh start.
+This guide walks you through standing up the Aurora backend on **Neon** from scratch — Postgres plus S3-compatible object storage on the same branch. There is no data to migrate: the catalog is reseeded from the repository.
 
 ---
 
 ## Prerequisites
 
 - **Bun 1.0+** installed
-- An **InsForge account** — sign up at [insforge.dev](https://insforge.dev)
+- A **Neon account** with access to an organization, and an **organization API key** (Neon Console → Organization → Settings → API keys)
 - This project cloned to your machine
 
 ---
@@ -20,69 +20,45 @@ bun install
 
 ---
 
-## Step 2 — Authenticate with InsForge
+## Step 2 — Provision the project, bucket and credentials
 
 ```bash
-bunx @insforge/cli login
+export NEON_API_KEY="napi_..."
+bun run db:bootstrap
 ```
 
-This opens a browser window to log in via OAuth. After success, return to the terminal.
+The script (`scripts/neon-bootstrap.mts`) does the following:
 
-Verify you're authenticated:
+1. Validates the key and looks for an existing project named `aurora`.
+2. Creates the project (defaults: `aurora`, `aws-us-east-1`, latest Postgres) and waits for the default branch.
+3. Creates a storage credential with `storage:read` and `storage:write`.
+4. Creates the `aurora-media` bucket with public read access.
+5. Verifies the bucket with a real PutObject → GetObject → anonymous GET → DeleteObject round-trip.
+6. Resolves the pooled and direct connection strings.
+7. Writes the values into `.env.local`, preserving every other key in the file.
 
-```bash
-bunx @insforge/cli whoami
-```
+Useful flags: `--dry-run` (validate and report only), `--project-id <id>` (re-attach to an existing project), `--force-new` (allow a duplicate project name), `--no-env` (print masked values instead of writing), `--bucket <name>`, `--region <region>`.
 
 ---
 
-## Step 3 — Create a new InsForge project
+## Step 3 — Configure the remaining environment variables
 
-```bash
-bunx @insforge/cli create
-```
-
-Follow the interactive prompts:
-
-- **Project name**: `Aurora` (or your preferred name)
-- **Region**: `us-east` (or closest to your audience)
-- **Org**: Select your personal org
-
-> This auto-generates `.insforge/project.json` with the new project's credentials (API key, base URL, etc.). **Never commit this file to version control.**
-
-After creation, verify:
-
-```bash
-bunx @insforge/cli current
-```
-
-You should see your project name and user email.
-
----
-
-## Step 4 — Retrieve credentials
-
-Get the **anon key** (public, used by the frontend SDK):
-
-```bash
-bunx @insforge/cli secrets get ANON_KEY
-```
-
-Get the **database connection string** — open the InsForge Dashboard, navigate to your project, and find the **Database** section. Look for the PostgreSQL connection string (it looks like `postgresql://username:password@host:port/database?sslmode=require`).
-
-You now have these values:
+The bootstrap writes the database and storage block. Fill in the rest in `.env.local` (see `.env.example`):
 
 | Variable                          | Where to find it                                                                                             |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `DATABASE_URL`                    | InsForge Dashboard → Database section                                                                        |
-| `NEXT_PUBLIC_INSFORGE_URL`        | `.insforge/project.json` → `oss_host`                                                                        |
-| `NEXT_PUBLIC_INSFORGE_ANON_KEY`   | `bunx @insforge/cli secrets get ANON_KEY`                                                                    |
-| `INSFORGE_API_KEY`                | `.insforge/project.json` → `api_key`                                                                         |
-| `INSFORGE_JWT_SECRET`             | `bunx @insforge/cli secrets get JWT_SECRET`                                                                  |
+| `DATABASE_URL`                    | Written by `db:bootstrap` — pooled connection string the app uses                                             |
+| `DATABASE_URL_UNPOOLED`           | Written by `db:bootstrap` — direct string used by the scripts                                                |
+| `AWS_ENDPOINT_URL_S3`             | Written by `db:bootstrap` — storage endpoint                                                                  |
+| `AWS_ACCESS_KEY_ID`               | Written by `db:bootstrap` — storage credential token                                                         |
+| `AWS_SECRET_ACCESS_KEY`           | Written by `db:bootstrap` — storage credential secret                                                        |
+| `AWS_REGION`                      | Written by `db:bootstrap` (`us-east-1` for `aws-us-east-1`)                                                  |
+| `STORAGE_BUCKET`                  | Written by `db:bootstrap` (`aurora-media`)                                                                   |
+| `NEXT_PUBLIC_STORAGE_BASE_URL`    | Written by `db:bootstrap` — public base URL of the storage endpoint                                          |
 | `BETTER_AUTH_SECRET`              | Generate: `bun -e "console.log(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'))"` |
 | `BETTER_AUTH_URL`                 | `http://localhost:3000` (dev) or production URL                                                              |
 | `NEXT_PUBLIC_BETTER_AUTH_URL`     | Same as `BETTER_AUTH_URL`                                                                                    |
-| `ADMIN_EMAILS`                    | Comma-separated admin email addresses                                                                        |
+| `ADMIN_EMAILS`                    | Comma-separated admin email addresses (environment-level fallback for the DB role)                           |
 | `BREVO_SMTP_HOST`                 | `smtp-relay.brevo.com`                                                                                       |
 | `BREVO_SMTP_PORT`                 | `587`                                                                                                        |
 | `BREVO_SMTP_USER`                 | Your Brevo SMTP login email                                                                                  |
@@ -94,91 +70,75 @@ You now have these values:
 | `LEMON_SQUEEZY_WEBHOOK_SECRET`    | Custom random string of your choice (6-40 chars)                                                             |
 | `NEXT_PUBLIC_LS_ORDER_VARIANT_ID` | Lemon Squeezy Dashboard → Products → variant ID                                                              |
 
----
-
-## Step 5 — Configure environment variables
-
-Copy the example env file:
-
-```bash
-cp .env.example .env.local
-```
-
-Then edit `.env.local` and fill in the credentials from Step 4:
-
-```env
-DATABASE_URL="postgresql://username:password@host:port/database?sslmode=require"
-
-NEXT_PUBLIC_INSFORGE_URL="https://your-appkey.us-east.insforge.app"
-NEXT_PUBLIC_INSFORGE_ANON_KEY="your-public-anon-key"
-INSFORGE_API_KEY="your-admin-service-key"
-
-BETTER_AUTH_SECRET="your-base64-secret"
-BETTER_AUTH_URL="http://localhost:3000"
-NEXT_PUBLIC_BETTER_AUTH_URL="http://localhost:3000"
-
-INSFORGE_JWT_SECRET="your-insforge-jwt-secret"
-ADMIN_EMAILS="admin@example.com"
-
-# Lemon Squeezy Sandbox
-LEMON_SQUEEZY_API_KEY="your-ls-test-api-key"
-LEMON_SQUEEZY_STORE_ID="your-ls-test-store-id"
-LEMON_SQUEEZY_WEBHOOK_SECRET="your-ls-test-webhook-signing-secret"
-NEXT_PUBLIC_LS_ORDER_VARIANT_ID="your-ls-test-product-variant-id"
-```
-
-> The `DATABASE_URL` must use `sslmode=require` (InsForge requires it).
+> Keep `NEON_API_KEY` in `.env.local` only if you want to re-run the bootstrap; the app never reads it.
 
 ---
 
-## Step 6 — Set up the database and seed assets
-
-For a **first-time setup or clean reset**, you must initialize both the authentication schema and seed the catalog/media assets.
-
-### 1. Initialize Better Auth Schema & Tables
-
-Run the database setup script to create the `better_auth` schema and its core tables (`user`, `session`, `account`, `verification`) and run the setup migrations:
+## Step 4 — Create the schema
 
 ```bash
-bun scripts/setup-db.js
+bun run db:setup
 ```
 
-### 2. Seed Database Catalog & Upload Assets
+Creates the `better_auth` schema and its tables (`user`, `session`, `account`, `verification`, `rateLimit`), then applies [`scripts/create-tables.sql`](../scripts/create-tables.sql) for the catalog, orders, reservations, rate limits and audit tables. Safe to run repeatedly.
 
-Run the seeding script to create storage buckets, build the catalog tables, upload files, and seed all products:
+There are no row-level security policies: the app is the only client and reaches the database from the server with one owning role.
+
+---
+
+## Step 5 — Upload media and seed the catalog
 
 ```bash
-bun scripts/upload-and-seed.mts
+bun run db:seed
 ```
 
-This performs a completely automated setup and seeding:
+This:
 
-1. **Multi-Bucket Verification & Wipe**: Checks and prepares three buckets: `product-media`, `lookbook-media`, and `editorial-media`. If missing, it creates them. If they exist with data, it wipes them to prevent name collisions.
-2. **Recursive Image Scan & Route**: Uploads all local assets recursively to their corresponding storage buckets (`/images/lookbook/*` -> `lookbook-media`, `/images/editorial/*` -> `editorial-media`, and products -> `product-media`).
-3. **Database Schema Creation**: Automatically drops existing tables and executes [`scripts/create-tables.sql`](../scripts/create-tables.sql) to build the database from scratch (excluding the Better Auth tables, which are handled in the previous step).
-4. **Data Seeding**: Seeds all products, gallery image relations, sizes, detail bullets, lookbook slides, and editorial content.
+1. Clears the media prefixes (`products/`, `lookbook/`, `editorial/`, `materials/`, `categories/`) in the bucket.
+2. Scans `public/images` recursively and uploads every asset that is missing, with a one-year immutable cache header.
+3. Drops and rebuilds the catalog tables from `create-tables.sql` (orders, webhooks and other tables are also dropped unless you pass `--catalog-only`).
+4. Seeds categories, products, gallery relations, sizes, detail bullets, keywords, lookbook slides, editorial content and materials.
+
+Use `bun scripts/upload-and-seed.mts --catalog-only` to refresh the catalog without touching orders or webhooks.
+
+---
+
+## Creating the first admin
+
+A fresh database has no users. Sign up through the app, then grant the role:
+
+```bash
+bun scripts/manage-user.ts     # option 1: Modify user role
+```
+
+Admin routes require `better_auth."user".role = 'admin'` (role level 10) unless the email is listed in `ADMIN_EMAILS`.
 
 ---
 
 ## Adding more products or updating content later
 
-To add new products, update existing descriptions, or replace lookbook/editorial images without wiping your database (preserving orders and user accounts), run the update catalog script:
-
 ```bash
-bun scripts/update-catalog.mts
+bun run db:catalog
 ```
 
-In this mode:
+Interactive menu: full catalog sync, add new products, or delete a product.
 
-- **Tables are never dropped** — existing user profiles and orders are preserved.
-- **Data is updated/inserted (upserted)** — updates existing records and inserts new ones.
-- **Images are force-overwritten** — deletes existing keys in storage before uploading new versions, ensuring lookbook/editorial image updates are instantly replaced.
+- **Tables are never dropped** — orders and users are preserved.
+- **Data is upserted** — existing rows are updated, new ones inserted.
+- **Missing media is uploaded** — existing objects are reused, so unchanged images are not re-uploaded. Uploads use content-addressed keys, so replacing a local file requires deleting the old object.
 
 ---
 
-## Step 7 — Verify the setup
+## Wiping everything
 
-Start the dev server:
+```bash
+bun scripts/wipe-db.mts --yes             # drop all tables and the Better Auth schema
+bun scripts/wipe-db.mts --yes --storage   # also delete every media object
+```
+
+---
+
+## Step 6 — Verify the setup
 
 ```bash
 bun run dev
@@ -188,72 +148,63 @@ Open [http://localhost:3000](http://localhost:3000) and check:
 
 - The home page loads with product images
 - The **Shop All** page shows products
-- Clicking a product shows its detail page
-- Images are loading (check the network tab — they should come from your InsForge storage URL)
+- A product detail page renders its gallery
+- Images load from `NEXT_PUBLIC_STORAGE_BASE_URL` (network tab), not from the app origin
+- Uploading an image in `/admin/inventory` returns a `201` from `POST /api/admin/media`
 
 ---
 
-## Step 8 — Build for production
+## Step 7 — Build for production
 
 ```bash
 bun run build
 ```
 
-If you're deploying to Vercel or another platform, set these environment variables there:
+Set these variables in your deployment platform:
 
-- `DATABASE_URL`
-- `NEXT_PUBLIC_INSFORGE_URL`
-- `NEXT_PUBLIC_INSFORGE_ANON_KEY`
-- `INSFORGE_API_KEY`
-- `INSFORGE_JWT_SECRET`
-- `BETTER_AUTH_SECRET`
-- `BETTER_AUTH_URL`
-- `NEXT_PUBLIC_BETTER_AUTH_URL`
+- `DATABASE_URL`, `DATABASE_URL_UNPOOLED`
+- `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`
+- `STORAGE_BUCKET`, `NEXT_PUBLIC_STORAGE_BASE_URL`
+- `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `NEXT_PUBLIC_BETTER_AUTH_URL`
 - `ADMIN_EMAILS`
-- `BREVO_SMTP_HOST`
-- `BREVO_SMTP_PORT`
-- `BREVO_SMTP_USER`
-- `BREVO_SMTP_PASS`
-- `BREVO_FROM_EMAIL`
-- `BREVO_FROM_NAME`
-- `LEMON_SQUEEZY_API_KEY`
-- `LEMON_SQUEEZY_STORE_ID`
-- `LEMON_SQUEEZY_WEBHOOK_SECRET`
-- `NEXT_PUBLIC_LS_ORDER_VARIANT_ID`
+- `BREVO_SMTP_HOST`, `BREVO_SMTP_PORT`, `BREVO_SMTP_USER`, `BREVO_SMTP_PASS`, `BREVO_FROM_EMAIL`, `BREVO_FROM_NAME`
+- `LEMON_SQUEEZY_API_KEY`, `LEMON_SQUEEZY_STORE_ID`, `LEMON_SQUEEZY_WEBHOOK_SECRET`, `NEXT_PUBLIC_LS_ORDER_VARIANT_ID`
+
+`NEXT_PUBLIC_STORAGE_BASE_URL` and `STORAGE_BUCKET` are read when `next.config.ts` is evaluated, so the CSP image allowlist and `images.remotePatterns` follow the configured endpoint automatically.
 
 ---
 
-## Summary of files created/modified during setup
+## Summary of files involved
 
-| Action                                        | File                                             |
-| --------------------------------------------- | ------------------------------------------------ |
-| Auto-generated by `bunx @insforge/cli create` | `.insforge/project.json`                         |
-| You create manually                           | `.env.local` (from `.env.example`)               |
-| Handled automatically                         | `scripts/create-tables.sql` (schema definitions) |
-| Setup and clean seed script                   | `scripts/upload-and-seed.mts`                    |
-| Catalog update script                         | `scripts/update-catalog.mts`                     |
-
-Everything else is committed to the repository and ready to use.
+| Action                         | File                                              |
+| ------------------------------ | ------------------------------------------------- |
+| Provisioning (writes .env)     | `scripts/neon-bootstrap.mts`                      |
+| Schema                         | `scripts/create-tables.sql`                       |
+| Better Auth tables + schema    | `scripts/setup-db.mts`                            |
+| Seed media and catalog         | `scripts/upload-and-seed.mts`                     |
+| Catalog sync / add / delete    | `scripts/update-catalog.mts`                      |
+| Drop everything                | `scripts/wipe-db.mts`                             |
+| Create users / change roles    | `scripts/manage-user.ts`                          |
 
 ---
 
 ## Troubleshooting
 
-| Problem                                      | Likely cause                                                | Fix                                                                                      |
-| -------------------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `insforge: command not found`                | CLI not installed                                           | Use `bunx @insforge/cli ...` (no global install needed)                                  |
-| `DATABASE_URL not found`                     | `.env.local` missing or misconfigured                       | Copy `.env.example` → `.env.local` and fill in the values                                |
-| Auth redirects to login loop                 | `BETTER_AUTH_URL` or `NEXT_PUBLIC_BETTER_AUTH_URL` mismatch | Ensure both match your deployment URL exactly (no trailing slash)                        |
-| Session invalidated on re-deploy             | `BETTER_AUTH_SECRET` changed between deploys                | Keep the same secret across all environments                                             |
-| `relation "better_auth.user" does not exist` | BA tables not created                                       | Run `bun scripts/setup-db.js` to initialize authentication schema and tables             |
-| `relation "products" does not exist`         | Tables not created                                          | Run `bun scripts/upload-and-seed.mts` to automatically build schema                      |
-| `bucket product-media does not exist`        | Bucket not created                                          | Run `bun scripts/upload-and-seed.mts` to automatically create buckets                    |
-| Images show as broken                        | Bucket is private                                           | Buckets are public by default, but verify: if private, run setup script to recreate them |
-| Build fails with type errors                 | Check for missing types                                     | Run `bun install` again                                                                  |
+| Problem                                       | Likely cause                              | Fix                                                                       |
+| --------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------- |
+| `NEON_API_KEY is not set`                     | Key missing from shell or `.env.local`    | Export it, or add it to `.env.local`                                      |
+| `A project named "aurora" already exists`     | Resources exist but env was not written   | Re-run with `--project-id <id>` to re-attach                              |
+| `Object storage is not configured`            | `AWS_*` values missing                    | Run `bun run db:bootstrap`, or copy the storage block into `.env.local`   |
+| `relation "better_auth.user" does not exist`  | Schema not created                        | `bun run db:setup`                                                        |
+| `relation "products" does not exist`          | Catalog not seeded                        | `bun run db:seed`                                                         |
+| Images show as broken                         | Bucket access is private                  | Re-run the bootstrap; it creates the bucket as `public_read` and verifies |
+| Upload returns 415                            | File is not WebP, JPEG, PNG or AVIF       | Convert the image; the type is checked from the file signature            |
+| Upload returns 413                            | File is larger than 5 MB                  | Downscale before uploading                                                |
+| Build fails with type errors                  | Stale install                             | `bun install`                                                             |
 
 ---
 
-## Step 9 — Configure Lemon Squeezy Webhooks
+## Step 8 — Configure Lemon Squeezy Webhooks
 
 To capture sandbox payment events and fulfill orders automatically, setup the webhook endpoint:
 

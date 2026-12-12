@@ -23,8 +23,8 @@
 | **Framework**          | Next.js 16.4.2 (App Router)         | React Server Components, Route Handlers, `'use cache'` directives (`cacheComponents: true`, `partialPrefetching: true`). |
 | **UI Runtime**         | React 19.2                          | Server Components default; async `params`/`headers` promises; `<Suspense>` streaming boundaries.                         |
 | **Language & Tooling** | TypeScript 5.9 + Bun                | Strict typing (`@/*` alias); Bun is the sole package manager and task runner across dev/build/test.                      |
-| **Database**           | PostgreSQL (via InsForge BaaS)      | Raw connection pooling (`pg` Pool in `@/utils/db`), parameterized queries (`$1, $2`). No ORM.                            |
-| **BaaS / Storage**     | InsForge (`@insforge/sdk`)          | Postgres hosting, HS256 JWT bridge, and 5 S3 buckets (`product/lookbook/editorial/material/category-media`).             |
+| **Database**           | PostgreSQL 18 (Neon)                | Raw connection pooling (`pg` Pool in `@/utils/db`) over the pooled `DATABASE_URL`; schema and seed scripts use `DATABASE_URL_UNPOOLED`. No ORM. |
+| **Object Storage**     | Neon Object Storage (S3 API)        | One public-read bucket (`aurora-media`) with key prefixes (`products/`, `lookbook/`, `editorial/`, `materials/`, `categories/`). Writes go through `@aws-sdk/client-s3` behind admin routes. |
 | **Authentication**     | Better Auth 1.6 (email/password)    | Own `better_auth` schema and pool, edge session validation, sliding 7-day cookie windows.                                |
 | **Payments**           | Lemon Squeezy (REST API + Webhooks) | Dynamic checkout session generation and cryptographically verified webhook order fulfillment.                            |
 | **Client State**       | Zustand 5                           | Cart persisted in `localStorage` (`useCartStore`); SSR-safe React Context auth store (`useAuthStore`).                   |
@@ -121,7 +121,7 @@ The App Router tree is partitioned into four explicit route groups:
   - _Public Read:_ `/api/products*`, `/api/categories`, `/api/editorial`, `/api/landing` (cached via Next.js 16 `'use cache'`).
   - _Public Mutation:_ `/api/checkout/session`, `/api/newsletter` (rate-limited via DB sliding-window).
   - _Session-Authed:_ `/api/auth/[...all]`, `/api/auth/role`, `/api/orders` (customer history or guest lookup).
-  - _Admin-Guarded:_ `/api/admin/*` and `/api/insforge-token` (require admin role level 10 + audit logging).
+  - _Admin-Guarded:_ `/api/admin/*` including `/api/admin/media` for image uploads (require admin role level 10 + audit logging).
   - _Webhooks:_ `/api/webhooks/lemonsqueezy` (cryptographic HMAC-SHA256 signature verification).
 - **Caching Backbone:** Public endpoints leverage Next.js 16 `'use cache'` paired with `cacheLife({ stale, revalidate })` and `cacheTag(...)`: `landing` (60s), `products` (300s), `categories` (300s), `editorial` (600s).
 - **Cache Invalidation:** Admin catalog mutations immediately invalidate server caches via `revalidateTag('products', { expire: 0 })` and `revalidateTag('landing', { expire: 0 })`.
@@ -130,12 +130,12 @@ The App Router tree is partitioned into four explicit route groups:
 
 ## 6. Auth & Infrastructure Boundaries
 
-- **Better Auth vs. InsForge Auth:** Authentication is managed strictly by **Better Auth** using email and password credentials with its own dedicated Postgres pool and `better_auth` schema. **InsForge auth is NOT used.**
-- **Dual InsForge Clients:** Browser operations use `src/lib/insforge.ts` (auto-refreshes HS256 JWT every 50m via `/api/insforge-token`). Server operations use `src/lib/insforge.server.ts` signed with `INSFORGE_JWT_SECRET`.
-- **InsForge Storage:** Hosts 5 public object storage buckets (`product-media`, `lookbook-media`, `editorial-media`, `material-media`, `category-media`). Storage cleanups on product updates delete orphan files automatically.
+- **Better Auth Owns Authentication:** Authentication is managed strictly by **Better Auth** using email and password credentials with its own dedicated Postgres pool and `better_auth` schema. There is no external auth provider and no client-side database access.
+- **No Client Database Credentials:** The browser never receives a database or storage key. Every read and write goes through a route handler using the single server-side pool, so there are no row-level security policies to maintain.
+- **Storage Access:** Images are read straight from the public bucket URL (`NEXT_PUBLIC_STORAGE_BASE_URL/aurora-media/<key>`). Uploads go through `POST /api/admin/media` and deletes through `deleteObject()` in `@/utils/storage.server`; key mapping lives in `@/utils/storage-url`. Product updates delete orphaned objects automatically.
 - **RBAC Hierarchy:** User roles are defined on `better_auth."user".role`: `user` (level 0) and `admin` (level 10). `requireAdmin()` and `requireRole()` enforce authorization on admin route handlers. `ADMIN_EMAILS` serves strictly as an environment-level fallback.
 - **Session Security & Hydration:** Session cookie `better-auth.session_token` uses 7-day lifespans with 1-day sliding renewal. Root layout hydrates user sessions server-side via `getServerAuthUser()` (memoized with `React.cache()`).
-- **Rate Limiting:** Public endpoints enforce sliding-window rate limits backed by PostgreSQL (`rate_limits` table: 5/min sign-in, 3/min newsletter, 10/min checkout) with anti-spoofing IP resolution.
+- **Rate Limiting:** Public endpoints enforce sliding-window rate limits backed by PostgreSQL (`rate_limits` table: 5/min sign-in, 3/min newsletter, 10/min checkout) with anti-spoofing IP resolution. Expired reservations and rate-limit windows are pruned by `@/utils/cleanup` after a small share of checkout responses.
 
 ---
 
@@ -157,4 +157,4 @@ The App Router tree is partitioned into four explicit route groups:
 14. **Immediate Cache Expiry Flag:** When calling `revalidateTag`, always provide `{ expire: 0 }` to force immediate purge rather than background revalidation.
 15. **CamelCase API Contract:** PostgreSQL snake_case columns are mapped to camelCase at the API route boundary. Client stores and components expect camelCase models.
 16. **N+1 Query Elimination with `json_agg`:** Consolidate nested relations (images, sizes, details) into unified subqueries directly in PostgreSQL to prevent N+1 database roundtrips.
-17. **Master DDL Source of Truth:** Table definitions and RLS policies live in `scripts/create-tables.sql`. Apply schema updates through this file and deployment scripts, not ad-hoc migrations.
+17. **Master DDL Source of Truth:** Table definitions live in `scripts/create-tables.sql`. Apply schema updates through this file and deployment scripts, not ad-hoc migrations. There is no RLS layer: the app connects with a single owning role from the server only.
