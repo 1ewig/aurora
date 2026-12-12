@@ -20,7 +20,7 @@
 
 | Layer                  | Technology                          | Key Responsibility & Configuration                                                                                       |
 | :--------------------- | :---------------------------------- | :----------------------------------------------------------------------------------------------------------------------- |
-| **Framework**          | Next.js 16.4.2 (App Router)         | React Server Components, Route Handlers, `'use cache'` directives (`cacheComponents: true`, `partialPrefetching: true`). |
+| **Framework**          | Next.js 16.4.6 (App Router)         | React Server Components, Route Handlers, `'use cache'` directives (`cacheComponents: true`, `partialPrefetching: true`). |
 | **UI Runtime**         | React 19.2                          | Server Components default; async `params`/`headers` promises; `<Suspense>` streaming boundaries.                         |
 | **Language & Tooling** | TypeScript 5.9 + Bun                | Strict typing (`@/*` alias); Bun is the sole package manager and task runner across dev/build/test.                      |
 | **Database**           | PostgreSQL 18 (Neon)                | Raw connection pooling (`pg` Pool in `@/utils/db`) over the pooled `DATABASE_URL`; schema and seed scripts use `DATABASE_URL_UNPOOLED`. No ORM. |
