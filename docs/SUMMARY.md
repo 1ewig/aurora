@@ -22,7 +22,7 @@
 | :--------------------- | :---------------------------------- | :----------------------------------------------------------------------------------------------------------------------- |
 | **Framework**          | Next.js 16.4.6 (App Router)         | React Server Components, Route Handlers, `'use cache'` directives (`cacheComponents: true`, `partialPrefetching: true`). |
 | **UI Runtime**         | React 19.2                          | Server Components default; async `params`/`headers` promises; `<Suspense>` streaming boundaries.                         |
-| **Language & Tooling** | TypeScript 5.9 + Bun                | Strict typing (`@/*` alias); Bun is the sole package manager and task runner across dev/build/test.                      |
+| **Language & Tooling** | TypeScript 7.0 + Bun                | Strict typing (`@/*` alias); native `tsc`; `bun run typecheck` (`bun check`) for fast local checks. Bun is the sole package manager and task runner. |
 | **Database**           | PostgreSQL 18 (Neon)                | Raw connection pooling (`pg` Pool in `@/utils/db`) over the pooled `DATABASE_URL`; schema and seed scripts use `DATABASE_URL_UNPOOLED`. No ORM. |
 | **Object Storage**     | Neon Object Storage (S3 API)        | One public-read bucket (`aurora-media`) with key prefixes (`products/`, `lookbook/`, `editorial/`, `materials/`, `categories/`). Writes go through `@aws-sdk/client-s3` behind admin routes. |
 | **Authentication**     | Better Auth 1.6 (email/password)    | Own `better_auth` schema and pool, edge session validation, sliding 7-day cookie windows.                                |
@@ -142,7 +142,7 @@ The App Router tree is partitioned into four explicit route groups:
 ## 7. Non-Negotiable Engineering Rules & Known Gotchas
 
 1. **Always Bun:** Use `bun`, never `npm`, `pnpm`, or `npx`. Dev server: `bun run dev`; tests: `bun run test`; linting: `bun run lint`; build: `bun run build`.
-2. **Standard Verification Order:** Always run `bun run lint` $\to$ `bun run test` $\to$ `bun run build`. GitHub Actions CI runs lint + test on every push.
+2. **Standard Verification Order:** Always run `bun run lint` $\to$ `bun run typecheck` $\to$ `bun run test` $\to$ `bun run build`. GitHub Actions CI runs lint, type check and test on every push. `bun run typecheck` is `bun check` (TypeScript 7 native checker, same rules as the build); `next build` type-checks with the project-local `tsc`.
 3. **No Server Actions:** Aurora deliberately avoids Next.js Server Actions. All server mutations must be implemented as REST API route handlers in `src/app/api/`.
 4. **No ORM:** All database queries must be raw, parameterized SQL (`$1, $2`) via the `pg` pool (`@/utils/db`). Never interpolate unsanitized strings into SQL.
 5. **No DB Imports in Client Code:** Server utilities (`@/utils/db`, `@/lib/auth`, `@/utils/admin`) are protected with `'server-only'`. Client data access flows exclusively through API routes.

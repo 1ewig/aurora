@@ -157,6 +157,9 @@ Aurora maintains a strict verification pipeline:
 # High-speed static analysis
 bun run lint
 
+# TypeScript 7 type checker (bun check)
+bun run typecheck
+
 # Vitest test suite (26 files, 251 tests with mocked DB)
 bun run test
 

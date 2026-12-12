@@ -19,7 +19,8 @@ Key patterns:
 
 - **Use `bun`**, not npm/pnpm
 - `bun run dev` — dev server
-- `bun run build` — builds + typechecks (no separate `typecheck` command)
+- `bun run typecheck` — `bun check`, the TypeScript 7 native type checker; the same rules `next build` applies
+- `bun run build` — builds + typechecks (via the project-local `tsc`)
 - `bun run lint` — Oxlint
 - `bun run test` — Vitest (single run), tests in `__tests__/`
 - `bun run test -- __tests__/api/categories.test.ts` — single test file
@@ -52,9 +53,9 @@ Key patterns:
 
 ## Verification Order
 
-`bun run lint` → `bun run test` → `bun run build`
+`bun run lint` → `bun run typecheck` → `bun run test` → `bun run build`
 
-GitHub Actions (`.github/workflows/ci.yml`) runs `bun run lint` + `bun run test` on every PR and push to `main`. `bun run build` completes the full verification order by building and typechecking the production bundle.
+GitHub Actions (`.github/workflows/ci.yml`) runs `bun run lint`, `bun run typecheck` and `bun run test` on every PR and push to `main`. `bun run build` completes the full verification order by building the production bundle and typechecking it with the project-local `tsc` (TypeScript 7).
 
 ## Testing
 
