@@ -1,15 +1,11 @@
 -- Aurora — Database tables
--- Run this via direct postgres connection (not InsForge CLI) because it
--- creates the better_auth schema (hidden from PostgREST).
---   node -e "require('fs').readFileSync('scripts/create-tables.sql','utf8')..."
-
-
-
--- Helper for RLS policies (extracts sub claim from bridge JWT)
-CREATE OR REPLACE FUNCTION public.requesting_user_id()
-RETURNS text
-LANGUAGE sql STABLE
-AS $$ SELECT NULLIF(auth.jwt() ->> 'sub', '')::text $$;
+-- Master DDL for the Neon Postgres database.
+-- Run through the direct (unpooled) connection string, because it creates
+-- schemas and triggers. scripts/setup-db.js and scripts/upload-and-seed.mts
+-- apply it; running it twice is safe.
+--
+-- There are no row-level security policies: the app owns every table and
+-- reaches the database only from the server through one role.
 
 -- Categories table
 CREATE TABLE IF NOT EXISTS categories (
@@ -164,7 +160,6 @@ CREATE TABLE IF NOT EXISTS public.newsletter_subscriptions (
   CONSTRAINT newsletter_status_check CHECK (status IN ('active')),
   created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
-ALTER TABLE public.newsletter_subscriptions ENABLE ROW LEVEL SECURITY;
 
 -- Rate limits table for in-flight usage spike protection (DB-backed sliding window)
 CREATE TABLE IF NOT EXISTS public.rate_limits (
@@ -179,13 +174,11 @@ CREATE TABLE IF NOT EXISTS public.rate_limits (
 
 CREATE INDEX IF NOT EXISTS idx_rate_limits_created_at ON public.rate_limits (created_at);
 
--- Cleanup expired product reservations (runs every 5 minutes)
-SELECT cron.schedule('cleanup-expired-reservations', '*/5 * * * *',
-  $$DELETE FROM public.product_reservations WHERE expires_at < now()$$);
-
--- Rate limit cleanup job (runs hourly, purges windows older than 1 hour)
-SELECT cron.schedule('cleanup-rate-limits', '0 * * * *',
-  $$DELETE FROM public.rate_limits WHERE window_start < now() - interval '1 hour'$$);
+/*
+ * Expired reservations and old rate-limit windows are pruned by the checkout
+ * route (src/utils/cleanup.ts) rather than a scheduled database job: Neon's
+ * pg_cron only runs while the compute is awake.
+ */
 
 -- Audit logs for tracking admin actions
 CREATE TABLE IF NOT EXISTS public.audit_logs (
@@ -201,22 +194,6 @@ CREATE TABLE IF NOT EXISTS public.audit_logs (
 
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON public.audit_logs (created_at DESC);
 
-
--- Realtime: allow string sender_ids for Better Auth user IDs
-DO $$
-BEGIN
-  IF EXISTS (
-    SELECT 1 FROM information_schema.columns
-    WHERE table_schema = 'realtime'
-    AND table_name = 'messages'
-    AND column_name = 'sender_id'
-    AND data_type = 'uuid'
-  ) THEN
-    ALTER TABLE realtime.messages ALTER COLUMN sender_id TYPE text;
-  END IF;
-END $$;
-
-
 -- Trigger function to auto-update updated_at on row modification
 CREATE OR REPLACE FUNCTION update_updated_at_column()
 RETURNS TRIGGER
@@ -224,12 +201,12 @@ LANGUAGE plpgsql
 AS $$ BEGIN NEW.updated_at = NOW(); RETURN NEW; END; $$;
 
 -- Attach updated_at triggers to products and orders
-CREATE TRIGGER set_updated_at BEFORE UPDATE ON products
+CREATE OR REPLACE TRIGGER set_updated_at BEFORE UPDATE ON products
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-CREATE TRIGGER set_updated_at BEFORE UPDATE ON orders
+CREATE OR REPLACE TRIGGER set_updated_at BEFORE UPDATE ON orders
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
--- Ensure better_auth schema and user table with role column exist prior to setting up RLS policies
+-- Ensure the better_auth schema and user table exist before Better Auth runs
 CREATE SCHEMA IF NOT EXISTS better_auth;
 CREATE TABLE IF NOT EXISTS better_auth."user" (
   id TEXT PRIMARY KEY,
@@ -243,120 +220,3 @@ CREATE TABLE IF NOT EXISTS better_auth."user" (
   "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ALTER TABLE better_auth."user" ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user';
-
--- 1. Categories
-ALTER TABLE public.categories ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Allow public read access" ON public.categories;
-CREATE POLICY "Allow public read access" ON public.categories FOR SELECT USING (true);
-DROP POLICY IF EXISTS "Allow admin write access" ON public.categories;
-CREATE POLICY "Allow admin write access" ON public.categories FOR ALL TO authenticated USING (
-  public.requesting_user_id() IN (
-    SELECT id FROM better_auth."user" WHERE role = 'admin'
-  )
-);
-
--- 2. Products
-ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Allow public read access" ON public.products;
-CREATE POLICY "Allow public read access" ON public.products FOR SELECT USING (true);
-DROP POLICY IF EXISTS "Allow admin write access" ON public.products;
-CREATE POLICY "Allow admin write access" ON public.products FOR ALL TO authenticated USING (
-  public.requesting_user_id() IN (
-    SELECT id FROM better_auth."user" WHERE role = 'admin'
-  )
-);
-
--- 3. Product Images
-ALTER TABLE public.product_images ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Allow public read access" ON public.product_images;
-CREATE POLICY "Allow public read access" ON public.product_images FOR SELECT USING (true);
-DROP POLICY IF EXISTS "Allow admin write access" ON public.product_images;
-CREATE POLICY "Allow admin write access" ON public.product_images FOR ALL TO authenticated USING (
-  public.requesting_user_id() IN (
-    SELECT id FROM better_auth."user" WHERE role = 'admin'
-  )
-);
-
--- 4. Product Sizes
-ALTER TABLE public.product_sizes ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Allow public read access" ON public.product_sizes;
-CREATE POLICY "Allow public read access" ON public.product_sizes FOR SELECT USING (true);
-DROP POLICY IF EXISTS "Allow admin write access" ON public.product_sizes;
-CREATE POLICY "Allow admin write access" ON public.product_sizes FOR ALL TO authenticated USING (
-  public.requesting_user_id() IN (
-    SELECT id FROM better_auth."user" WHERE role = 'admin'
-  )
-);
-
--- 5. Product Details
-ALTER TABLE public.product_details ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Allow public read access" ON public.product_details;
-CREATE POLICY "Allow public read access" ON public.product_details FOR SELECT USING (true);
-DROP POLICY IF EXISTS "Allow admin write access" ON public.product_details;
-CREATE POLICY "Allow admin write access" ON public.product_details FOR ALL TO authenticated USING (
-  public.requesting_user_id() IN (
-    SELECT id FROM better_auth."user" WHERE role = 'admin'
-  )
-);
-
--- 6. Product Keywords
-ALTER TABLE public.product_keywords ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Allow public read access" ON public.product_keywords;
-CREATE POLICY "Allow public read access" ON public.product_keywords FOR SELECT USING (true);
-DROP POLICY IF EXISTS "Allow admin write access" ON public.product_keywords;
-CREATE POLICY "Allow admin write access" ON public.product_keywords FOR ALL TO authenticated USING (
-  public.requesting_user_id() IN (
-    SELECT id FROM better_auth."user" WHERE role = 'admin'
-  )
-);
-
--- 7. Lookbook Slides
-ALTER TABLE public.lookbook_slides ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Allow public read access" ON public.lookbook_slides;
-CREATE POLICY "Allow public read access" ON public.lookbook_slides FOR SELECT USING (true);
-DROP POLICY IF EXISTS "Allow admin write access" ON public.lookbook_slides;
-CREATE POLICY "Allow admin write access" ON public.lookbook_slides FOR ALL TO authenticated USING (
-  public.requesting_user_id() IN (
-    SELECT id FROM better_auth."user" WHERE role = 'admin'
-  )
-);
-
--- 8. Editorial Content
-ALTER TABLE public.editorial_content ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Allow public read access" ON public.editorial_content;
-CREATE POLICY "Allow public read access" ON public.editorial_content FOR SELECT USING (true);
-DROP POLICY IF EXISTS "Allow admin write access" ON public.editorial_content;
-CREATE POLICY "Allow admin write access" ON public.editorial_content FOR ALL TO authenticated USING (
-  public.requesting_user_id() IN (
-    SELECT id FROM better_auth."user" WHERE role = 'admin'
-  )
-);
-
--- 9. Materials
-ALTER TABLE public.materials ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Allow public read access" ON public.materials;
-CREATE POLICY "Allow public read access" ON public.materials FOR SELECT USING (true);
-DROP POLICY IF EXISTS "Allow admin write access" ON public.materials;
-CREATE POLICY "Allow admin write access" ON public.materials FOR ALL TO authenticated USING (
-  public.requesting_user_id() IN (
-    SELECT id FROM better_auth."user" WHERE role = 'admin'
-  )
-);
-
--- 10. Orders (Users read own orders, Admins read all)
-ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Allow users to view own orders" ON public.orders;
-CREATE POLICY "Allow users to view own orders" ON public.orders FOR SELECT TO authenticated USING (
-  user_id = public.requesting_user_id()
-  OR
-  public.requesting_user_id() IN (
-    SELECT id FROM better_auth."user" WHERE role = 'admin'
-  )
-);
-
--- 12. Processed Webhooks (Bypass RLS on Service role, block client-side)
-ALTER TABLE public.processed_webhooks ENABLE ROW LEVEL SECURITY;
-
--- 13. Product Reservations (Bypass RLS on Service role, block client-side)
-ALTER TABLE public.product_reservations ENABLE ROW LEVEL SECURITY;
-
