@@ -2,7 +2,7 @@ node_modules/
 dist/
 .next/
 next-env.d.ts
-tsconfig.tsbuildinfo
+*.tsbuildinfo
 coverage/
 
 # Environment files
@@ -16,8 +16,10 @@ coverage/
 .DS_Store
 Thumbs.db
 
-# InsForge & AI agent skills
-.insforge
+# Neon CLI context
+.neon
+
+# AI agent config dirs
 .agent
 .agents
 .augment

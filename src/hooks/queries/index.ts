@@ -44,4 +44,5 @@ export type {
   PaginatedOrdersResponse,
   AdminUserRow,
   PaginatedUsersResponse,
+  AdminDashboardResponse,
 } from "./admin";

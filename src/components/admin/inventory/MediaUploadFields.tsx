@@ -2,7 +2,7 @@
  * Aurora — src/components/admin/inventory/MediaUploadFields.tsx
  *
  * Form section for product editorial description, high-fidelity main image
- * asset management, and multi-image gallery uploads with InsForge storage.
+ * asset management, and multi-image gallery uploads to the media bucket.
  */
 
 "use client";
@@ -14,7 +14,6 @@ interface MediaUploadFieldsProps {
   formDescription: string;
   onFormDescriptionChange: (val: string) => void;
   uploading: boolean;
-  isReady: boolean;
   mainImageUrl: string;
   onUpload: (files: FileList | null, isGallery: boolean) => void;
   galleryUrls: string[];
@@ -26,7 +25,6 @@ export function MediaUploadFields({
   formDescription,
   onFormDescriptionChange,
   uploading,
-  isReady,
   mainImageUrl,
   onUpload,
   galleryUrls,
@@ -101,7 +99,7 @@ export function MediaUploadFields({
           ref={mainFileInputRef}
           type="file"
           accept="image/*"
-          disabled={!isReady || uploading}
+          disabled={uploading}
           onChange={(e) => onUpload(e.target.files, false)}
           className="hidden"
         />
@@ -110,7 +108,7 @@ export function MediaUploadFields({
           type="file"
           accept="image/*"
           multiple
-          disabled={!isReady || uploading}
+          disabled={uploading}
           onChange={(e) => onUpload(e.target.files, true)}
           className="hidden"
         />
@@ -143,7 +141,7 @@ export function MediaUploadFields({
                     d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
                   />
                 </svg>
-                Uploading to InsForge...
+                Uploading...
               </span>
             )}
           </div>
@@ -172,7 +170,7 @@ export function MediaUploadFields({
                 <div className="pt-1">
                   <button
                     type="button"
-                    disabled={!isReady || uploading}
+                    disabled={uploading}
                     onClick={() => mainFileInputRef.current?.click()}
                     className="px-3 py-1.5 bg-bg-primary hover:bg-border-subtle text-text-primary border border-border-subtle rounded-lg text-xs font-semibold cursor-pointer transition-colors disabled:opacity-50"
                   >
@@ -184,10 +182,10 @@ export function MediaUploadFields({
           ) : (
             <div
               onClick={() =>
-                isReady && !uploading && mainFileInputRef.current?.click()
+                !uploading && mainFileInputRef.current?.click()
               }
               className={`p-6 border-2 border-dashed border-border-medium hover:border-accent-primary rounded-xl text-center cursor-pointer transition-all bg-bg-secondary/50 hover:bg-bg-secondary ${
-                !isReady || uploading ? "opacity-50 pointer-events-none" : ""
+                uploading ? "opacity-50 pointer-events-none" : ""
               }`}
             >
               <div className="flex flex-col items-center justify-center gap-2">
@@ -211,7 +209,7 @@ export function MediaUploadFields({
                     Click to select primary image
                   </p>
                   <p className="text-[10px] text-text-muted mt-0.5">
-                    High-res WebP, JPG or PNG (up to 50MB)
+                    High-res WebP, JPG or PNG (up to 5 MB)
                   </p>
                 </div>
               </div>
@@ -227,7 +225,7 @@ export function MediaUploadFields({
             </span>
             <button
               type="button"
-              disabled={!isReady || uploading}
+              disabled={uploading}
               onClick={() => galleryFileInputRef.current?.click()}
               className="text-[11px] font-semibold text-accent-vivid hover:underline cursor-pointer disabled:opacity-50"
             >

@@ -262,10 +262,11 @@ export function OrderSummary({
 
 ## Verification
 
-Before committing, run the build to type-check everything:
+Before committing, run the type check and the build:
 
 ```bash
+bun run typecheck
 bun run build
 ```
 
-The build compiles TypeScript and validates types. Address any errors before pushing.
+`bun run typecheck` is `bun check`, the TypeScript 7 native checker; it is fast enough to run on every save and it follows the same rules the build does. The build then compiles TypeScript and validates types end to end. Address any errors before pushing.

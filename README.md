@@ -2,11 +2,10 @@
 
 ### A Quiet-Luxury Digital Storefront — Minimalist, Editorial, Server-Rendered.
 
-[![Next.js 16](https://img.shields.io/badge/Next.js-16.4.2-black?style=flat-square&logo=next.js)](https://nextjs.org/)
+[![Next.js 16](https://img.shields.io/badge/Next.js-16.4.6-black?style=flat-square&logo=next.js)](https://nextjs.org/)
 [![React 19](https://img.shields.io/badge/React-19-blue?style=flat-square&logo=react)](https://react.dev/)
 [![Tailwind CSS 4](https://img.shields.io/badge/Tailwind_CSS-4.1-38bdf8?style=flat-square&logo=tailwind-css)](https://tailwindcss.com/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169e1?style=flat-square&logo=postgresql)](https://www.postgresql.org/)
-[![InsForge BaaS](https://img.shields.io/badge/BaaS-InsForge-FF6B6B?style=flat-square)](https://insforge.dev)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Neon-00E599?style=flat-square&logo=postgresql)](https://neon.com/)
 [![Better Auth](https://img.shields.io/badge/Auth-Better_Auth-E26D5C?style=flat-square)](https://www.better-auth.com/)
 [![Lemon Squeezy](https://img.shields.io/badge/Payments-Lemon_Squeezy-yellow?style=flat-square)](https://www.lemonsqueezy.com/)
 [![Vercel Analytics](https://img.shields.io/badge/Analytics-Vercel-black?style=flat-square&logo=vercel)](https://vercel.com/analytics)
@@ -117,7 +116,7 @@ Detailed engineering specifications, database schemas, and coding guidelines liv
 | :------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------- |
 | **[System Architecture Guide (`docs/SUMMARY.md`)](docs/SUMMARY.md)**                        | Single architecture reference: domain invariants, routing blueprints, concurrency lifecycles, and engineering rules. |
 | **[Coding Standards (`docs/CODING_STANDARDS.md`)](docs/CODING_STANDARDS.md)**               | Layer contracts, styling tokens, Framer Motion presets, and code cleanliness rules.                                  |
-| **[Backend & Deployment Guide (`docs/BACKEND_DEPLOYMENT.md`)](docs/BACKEND_DEPLOYMENT.md)** | PostgreSQL setup, InsForge storage buckets, Brevo SMTP configuration, and seeding pipelines.                         |
+| **[Backend & Deployment Guide (`docs/BACKEND_DEPLOYMENT.md`)](docs/BACKEND_DEPLOYMENT.md)** | Neon Postgres and object storage setup, Brevo SMTP configuration, and seeding pipelines.                            |
 | **[Performance Rationale (`docs/performance-analysis.md`)](docs/performance-analysis.md)**  | In-depth Core Web Vitals analysis, bundle sizes, caching strategies, and database query optimizations.               |
 
 ---
@@ -135,11 +134,14 @@ bun install
 # 2. Configure environment variables
 cp .env.example .env.local
 
-# 3. Setup database and seed catalog assets
-bun scripts/setup-db.js
-bun scripts/upload-and-seed.mts
+# 3. Provision Neon Postgres + object storage (writes the database and AWS_* block)
+NEON_API_KEY="napi_..." bun run db:bootstrap
 
-# 4. Start local development server
+# 4. Create the schema and seed the catalog
+bun run db:setup
+bun run db:seed
+
+# 5. Start local development server
 bun run dev
 ```
 
@@ -155,7 +157,10 @@ Aurora maintains a strict verification pipeline:
 # High-speed static analysis
 bun run lint
 
-# Vitest test suite (24 suites, 232 tests with mocked DB)
+# TypeScript 7 type checker (bun check)
+bun run typecheck
+
+# Vitest test suite (26 files, 251 tests with mocked DB)
 bun run test
 
 # Next.js 16 production build & TypeScript validation

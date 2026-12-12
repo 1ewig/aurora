@@ -2,7 +2,7 @@
  * Aurora — src/hooks/useProductForm.ts
  *
  * Admin product create/edit form hook. Manages ~15 form fields,
- * InsForge storage image upload, size/stock variant management,
+ * image upload to POST /api/admin/media, size/stock variant management,
  * detail bullet editing, auto-slug generation, and snapshot-based
  * change detection (dirty flag).
  *
@@ -12,14 +12,12 @@
  */
 
 import { useState } from "react";
-import { useInsforgeClient } from "@/lib/insforge";
 import { useSaveProductMutation } from "@/hooks/queries";
 import type { ProductData, SizeStock } from "@/stores/useAdminStore";
 
 /** Admin product form state and handlers for create/edit workflow. */
 export function useProductForm(onSuccess: () => void) {
   const saveMutation = useSaveProductMutation();
-  const { client: insforge, isReady } = useInsforgeClient();
 
   const [formId, setFormId] = useState("");
   const [formName, setFormName] = useState("");
@@ -179,8 +177,8 @@ export function useProductForm(onSuccess: () => void) {
   }
 
   /*
-   * Uploads file(s) to the InsForge 'product-media' storage bucket.
-   * Generates a safe filename key: {productId}/{sanitized-original-name}.
+   * Uploads file(s) through the admin media route, which stores them in the
+   * `products/{productId}` prefix of the bucket and returns the public URL.
    * For main image uploads, the uploaded URL is also prepended to the
    * gallery list to ensure it's the first gallery entry.
    */
@@ -190,16 +188,23 @@ export function useProductForm(onSuccess: () => void) {
     setUploading(true);
     setErrorMessage(null);
     try {
+      const productId = formId.trim();
       const uploadPromises = Array.from(files).map(async (file) => {
-        const idForPath = formId.trim() || "temp";
-        const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "-");
-        const key = `${idForPath}/${safeName}`;
+        const body = new FormData();
+        body.append("file", file);
+        if (productId) body.append("productId", productId);
 
-        const { data, error } = await insforge.storage
-          .from("product-media")
-          .upload(key, file);
-        if (error) throw error;
-        return data?.url || "";
+        const response = await fetch("/api/admin/media", {
+          method: "POST",
+          body,
+        });
+        const payload = await response.json().catch(() => null);
+        if (!response.ok) {
+          throw new Error(
+            payload?.error || `Upload failed (${response.status})`,
+          );
+        }
+        return typeof payload?.url === "string" ? payload.url : "";
       });
 
       const urls = await Promise.all(uploadPromises);
@@ -377,7 +382,6 @@ export function useProductForm(onSuccess: () => void) {
     setGalleryUrls,
     uploading,
     saving,
-    isReady,
     hasChanges,
     totalStock,
     errorMessage,

@@ -12,26 +12,31 @@ import { useState, useEffect, useCallback } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { AdminHeaderPanel } from "@/components/ui/AdminHeaderPanel";
 import { Pagination } from "@/components/ui/Pagination";
-import { useAdminAuditLogsQuery } from "@/hooks/queries/admin";
+import {
+  useAdminAuditLogsQuery,
+  type PaginatedAuditLogsResponse,
+} from "@/hooks/queries/admin";
+import { parseAdminAuditParams } from "@/utils/admin-params";
 import { ActivitySkeleton } from "./ActivitySkeleton";
 import { ActivitySearchFilters } from "./ActivitySearchFilters";
 
-export function ActivityClient() {
+interface ActivityClientProps {
+  /** First page rendered by the server page for the current URL. */
+  initialData?: PaginatedAuditLogsResponse;
+}
+
+export function ActivityClient({ initialData }: ActivityClientProps) {
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
 
-  const page = Math.max(1, Number(searchParams.get("page")) || 1);
-  const urlSearch = searchParams.get("search") || "";
-  const targetType = searchParams.get("targetType") || "";
+  const queryParams = parseAdminAuditParams(searchParams);
+  const { page } = queryParams;
+  const urlSearch = queryParams.search ?? "";
+  const targetType = queryParams.targetType ?? "";
 
   const { data, isLoading, isFetching, error, refetch } =
-    useAdminAuditLogsQuery({
-      page,
-      limit: 20,
-      targetType: targetType || undefined,
-      search: urlSearch || undefined,
-    });
+    useAdminAuditLogsQuery(queryParams, initialData);
 
   const [localSearch, setLocalSearch] = useState(urlSearch);
   const [prevUrlSearch, setPrevUrlSearch] = useState(urlSearch);

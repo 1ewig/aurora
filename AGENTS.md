@@ -1,38 +1,36 @@
 # AGENTS.md
 
-<!-- INSFORGE:START -->
+## Neon backend
 
-## InsForge backend
+Aurora runs on [Neon](https://neon.com): Postgres, plus S3-compatible object storage on the same branch. There is no BaaS layer — the app talks to Postgres with `pg` and to storage with `@aws-sdk/client-s3`.
 
-This project uses [InsForge](https://insforge.dev): an all-in-one, open-source Postgres-based backend (BaaS) that gives this app a database, authentication, file storage, edge functions, realtime, an AI model gateway, and payments through one platform.
-
-- **Project:** **Aurora** (API base `https://4eu5wk8i.us-east.insforge.app`)
-- **Skills:** these InsForge skills are installed for supported coding agents. Reach for them before implementing any InsForge feature instead of guessing the API:
-  - `insforge`: app code with the `@insforge/sdk` client (database CRUD, auth, storage, edge functions, realtime, AI, email, and Stripe payments).
-  - `insforge-cli`: backend and infrastructure via the `insforge` CLI (projects, SQL, migrations, RLS policies, storage buckets, functions, secrets, payment setup, schedules, deploys).
-  - `insforge-debug`: diagnosing failures (SDK/HTTP errors, RLS denials, auth and OAuth issues) and running security or performance audits.
-  - `insforge-integrations`: wiring external auth providers (Clerk, Auth0, WorkOS, Better Auth, etc.) for JWT-based RLS, or the OKX x402 payment facilitator.
-  - `find-skills`: discovering additional skills on demand.
-- **Credentials:** app code reads keys from `.env.local`; the CLI reads `.insforge/project.json`. Never hardcode or commit keys.
+- **Project:** `sparkling-wildflower-57365109`, branch `br-green-wind-aq6o3rd6`, region `aws-us-east-1`.
+- **Provisioning:** `scripts/neon-bootstrap.mts` creates the project, storage credential and bucket from an organization API key, verifies the bucket round-trip, and writes the connection strings and `AWS_*` values into `.env.local`.
+- **Credentials:** app code reads `.env.local`; nothing else. Never hardcode or commit keys, and never print `.env.local` values.
 
 Key patterns:
 
-- Database inserts take an array: `insert([{ ... }])`.
-- Reference users with `auth.users(id)`; use `auth.uid()` in RLS policies.
-- For storage uploads, persist both the returned `url` and `key`.
-
-<!-- INSFORGE:END -->
+- `DATABASE_URL` is the pooled string the app uses; `DATABASE_URL_UNPOOLED` is for `scripts/*` that need a direct connection.
+- One public-read bucket, `aurora-media`. Keys mirror `public/images`: `/images/products/x.webp` is key `products/x.webp`, served from `NEXT_PUBLIC_STORAGE_BASE_URL/aurora-media/products/x.webp`.
+- Uploads go through `POST /api/admin/media`; key mapping lives in `@/utils/storage-url`, S3 calls in `@/utils/storage.server`.
+- There is no RLS. The server connects with one owning role, so every authorization check is an application-level check (`requireAdmin`).
 
 ## Runtime & Commands
 
 - **Use `bun`**, not npm/pnpm
 - `bun run dev` — dev server
-- `bun run build` — builds + typechecks (no separate `typecheck` command)
+- `bun run typecheck` — `bun check`, the TypeScript 7 native type checker; the same rules `next build` applies
+- `bun run build` — builds + typechecks (via the project-local `tsc`)
 - `bun run lint` — Oxlint
 - `bun run test` — Vitest (single run), tests in `__tests__/`
 - `bun run test -- __tests__/api/categories.test.ts` — single test file
 - `bun run test:watch` — Vitest watch mode
 - `bun run test:coverage` — istanbul coverage report (v8 provider is unsupported under Bun; `coverage/` output is gitignored)
+- `bun run db:bootstrap` — provision Neon and write `.env.local`
+- `bun run db:setup` — Better Auth schema + `scripts/create-tables.sql`
+- `bun run db:seed` — upload media and seed the catalog
+- `bun run db:catalog` — interactive catalog sync/add/delete
+- `bun run db:wipe` — drop everything (`--yes`, optional `--storage`)
 
 ## Architecture
 
@@ -40,30 +38,32 @@ Key patterns:
 - **4-layer unidirectional**: Page (server) → `XxxClient.tsx` (client bridge) → Hooks/Stores → Presentational (pure props, zero store/hook imports)
 - **`@/` alias** → `src/`
 - **No ORM**: raw `pg` Pool via `@/utils/db`, parameterized `$1, $2`
-- **Auth**: Better Auth handles auth (email/password), _not_ InsForge auth
+- **Auth**: Better Auth handles auth (email/password); there is no external auth provider
 - **Guest checkout is default**: `orders.user_id` is nullable
 
 ## Middleware Caveat
 
 `src/proxy.ts` is the **active** Next.js 16 edge proxy. In v16 the `middleware` convention was renamed to `proxy` — `proxy.ts` exporting `proxy` is the correct, active form. It gates `/profile/*` and `/admin*` (session-cookie fast path → login redirect; admin role check via `/api/auth/role`; profile session check via `/api/auth/get-session`). Keep it in sync with Better Auth config.
 
-## InsForge Usage
+## Backend & Storage
 
-- Used for: Postgres DB, object storage (5 buckets: `product-media`, `lookbook-media`, `editorial-media`, `material-media`, `category-media`), JWT bridge for client auth
-- Dual clients: `src/lib/insforge.ts` (browser with auto JWT refresh) vs `src/lib/insforge.server.ts` (server)
+- Used for: Postgres (via `pg`) and object storage (one `aurora-media` bucket, five key prefixes: `products/`, `lookbook/`, `editorial/`, `materials/`, `categories/`).
+- Reads use public URLs. Writes happen only on the server: `POST /api/admin/media` for uploads, `deleteObject()` for orphan cleanup.
+- Expired reservations and stale rate-limit rows are pruned by `@/utils/cleanup` during checkout; there are no scheduled database jobs.
 
 ## Verification Order
 
-`bun run lint` → `bun run test` → `bun run build`
+`bun run lint` → `bun run typecheck` → `bun run test` → `bun run build`
 
-GitHub Actions (`.github/workflows/ci.yml`) runs `bun run lint` + `bun run test` on every PR and push to `main`. `bun run build` completes the full verification order by building and typechecking the production bundle.
+GitHub Actions (`.github/workflows/ci.yml`) runs `bun run lint`, `bun run typecheck` and `bun run test` on every PR and push to `main`. `bun run build` completes the full verification order by building the production bundle and typechecking it with the project-local `tsc` (TypeScript 7).
 
 ## Testing
 
 - Vitest 4, config in `vitest.config.ts`
-- 24 test files across `__tests__/api/` (13), `__tests__/stores/` (2), `__tests__/utils/` (10)
+- 26 test files across `__tests__/api/` (13), `__tests__/stores/` (2), `__tests__/utils/` (11)
 - Tests mock the DB via `vi.mock` (shared helpers in `__tests__/utils/mocks.ts`) — no live database required
 
 ## .gitignore
 
-Excludes `.insforge` and all AI agent config dirs (`.agent`, `.claude`, `.github/copilot*`, etc.).
+Excludes `.env*.local`, `.neon`, and all AI agent config dirs (`.agent`, `.claude`, `.github/copilot*`, etc.).
+

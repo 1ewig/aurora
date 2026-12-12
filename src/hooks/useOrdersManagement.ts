@@ -2,7 +2,9 @@
  * Aurora — src/hooks/useOrdersManagement.ts
  *
  * Admin order management hook: list, filter, paginate, and update order status.
- * Wraps TanStack Query mutations with local UI state for tracking in-flight updates.
+ * Wraps TanStack Query mutations with local UI state for tracking in-flight
+ * updates. Params are parsed once by the server page and the client from the
+ * same URL, which keeps the hydrated query key identical on both sides.
  */
 
 "use client";
@@ -13,19 +15,18 @@ import { useAuthStore } from "@/stores/useAuthStore";
 import {
   useAdminOrdersQuery,
   useUpdateOrderStatusMutation,
+  type PaginatedOrdersResponse,
 } from "@/hooks/queries";
+import type { AdminOrdersParams } from "@/utils/admin-params";
 
 export function useOrdersManagement(
-  page: number,
-  search: string,
-  filterStatus: string,
+  params: AdminOrdersParams,
+  initialData?: PaginatedOrdersResponse,
 ) {
-  const { data, isLoading, isFetching, error, refetch } = useAdminOrdersQuery({
-    page,
-    limit: 20,
-    search,
-    status: filterStatus === "all" ? undefined : filterStatus,
-  });
+  const { data, isLoading, error, refetch } = useAdminOrdersQuery(
+    params,
+    initialData,
+  );
   const updateMutation = useUpdateOrderStatusMutation();
   const isAdmin = useAuthStore((s) => s.user?.isAdmin ?? false);
 
@@ -52,7 +53,9 @@ export function useOrdersManagement(
     orders: data?.orders ?? [],
     total: data?.total ?? 0,
     totalPages: data?.totalPages ?? 0,
-    loading: isLoading || isFetching,
+    // Only the very first load (no server data) shows the skeleton; background
+    // refetches leave the current rows on screen.
+    loading: isLoading,
     error: error?.message ?? null,
     selectedOrder,
     setSelectedOrder,

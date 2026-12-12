@@ -15,6 +15,7 @@ import { useAuthStore } from "@/stores/useAuthStore";
 import {
   useAdminProductsQuery,
   useDeleteProductMutation,
+  type AdminPaginatedProductsResponse,
 } from "@/hooks/queries";
 import { useProductForm } from "@/hooks/useProductForm";
 import dynamic from "next/dynamic";
@@ -23,6 +24,7 @@ import { AdminHeaderPanel } from "@/components/ui/AdminHeaderPanel";
 import { Button } from "@/components/ui/Button";
 import { InventoryTable } from "./InventoryTable";
 import { InventorySkeleton } from "./InventorySkeleton";
+import { parseAdminProductsParams } from "@/utils/admin-params";
 
 const ProductFormModal = dynamic(
   () => import("./ProductFormModal").then((m) => m.ProductFormModal),
@@ -33,22 +35,23 @@ const ConfirmDialog = dynamic(
   { ssr: false },
 );
 
-export function InventoryClient() {
+interface InventoryClientProps {
+  /** First page rendered by the server page for the current URL. */
+  initialData?: AdminPaginatedProductsResponse;
+}
+
+export function InventoryClient({ initialData }: InventoryClientProps) {
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
 
-  const page = Math.max(1, Number(searchParams.get("page")) || 1);
-  const urlSearch = searchParams.get("search") || "";
-  const category = searchParams.get("category") || "All";
+  const queryParams = parseAdminProductsParams(searchParams);
+  const { page, search: urlSearch } = queryParams;
+  const category = queryParams.category ?? "All";
 
-  const { data, isLoading, isFetching, error, refetch } = useAdminProductsQuery(
-    {
-      page,
-      limit: 20,
-      search: urlSearch,
-      category: category === "All" ? undefined : category,
-    },
+  const { data, isLoading, error, refetch } = useAdminProductsQuery(
+    queryParams,
+    initialData,
   );
 
   const deleteMutation = useDeleteProductMutation();
@@ -174,7 +177,7 @@ export function InventoryClient() {
             onEditClick={handleOpenModal}
             isAdmin={isAdmin}
             onRefresh={refetch}
-            loading={isLoading || isFetching}
+            loading={isLoading}
           />
 
           {data && (

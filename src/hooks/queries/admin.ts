@@ -5,9 +5,10 @@
  *
  * Paginated queries (useAdminProductsQuery, useAdminOrdersQuery,
  * useAdminUsersQuery, useAdminAuditLogsQuery) all share the same
- * pattern: they accept params with page/limit/search/filter fields,
- * build a URLSearchParams string, fetch from the admin API, and
- * return a paginated response type.
+ * pattern: they accept params already parsed by `@/utils/admin-params`
+ * (so the query key matches the server page's `initialData`), build a
+ * URLSearchParams string, fetch from the admin API, and return a
+ * paginated response type.
  *
  * Mutations (useUpdateOrderStatusMutation, useSaveProductMutation,
  * useDeleteProductMutation, etc.) perform an API call then
@@ -27,18 +28,35 @@ import type {
   OrderData,
   ProductData,
 } from "@/stores/useAdminStore";
+import type {
+  AdminAuditParams,
+  AdminOrdersParams,
+  AdminProductsParams,
+  AdminUsersParams,
+} from "@/utils/admin-params";
 
 // ── Dashboard ───────────────────────────────────────────────────────────
 
-/** Fetches admin dashboard metrics and recent orders. */
-export function useAdminDashboardQuery() {
-  return useQuery<{ metrics: DashboardMetrics; recentOrders: RecentOrder[] }>({
+export interface AdminDashboardResponse {
+  metrics: DashboardMetrics;
+  recentOrders: RecentOrder[];
+}
+
+/**
+ * Fetches admin dashboard metrics and recent orders.
+ *
+ * `initialData` is supplied by the dashboard server page, so the first paint
+ * already has the numbers and the query does not refetch until it goes stale.
+ */
+export function useAdminDashboardQuery(initialData?: AdminDashboardResponse) {
+  return useQuery<AdminDashboardResponse>({
     queryKey: ["admin", "dashboard"],
     queryFn: async () => {
       const res = await fetch("/api/admin/dashboard");
       if (!res.ok) throw new Error("Failed to load dashboard metrics");
       return res.json();
     },
+    initialData,
     staleTime: 30_000,
   });
 }
@@ -60,7 +78,6 @@ export interface PaginatedOrdersResponse {
   limit: number;
   totalPages: number;
 }
-
 export interface AdminUserRow {
   id: string;
   name: string | null;
@@ -83,96 +100,82 @@ export interface PaginatedUsersResponse {
   totalPages: number;
 }
 
-interface AdminProductsParams {
-  page?: number;
-  limit?: number;
-  search?: string;
-  category?: string;
-}
-
-interface AdminOrdersParams {
-  page?: number;
-  limit?: number;
-  search?: string;
-  status?: string;
-}
-
-interface AdminUsersParams {
-  page?: number;
-  limit?: number;
-  search?: string;
-  verified?: string;
-  sortBy?: string;
-  sortDir?: string;
-}
-
 // ── Paginated queries ───────────────────────────────────────────────────
 
 /**
  * Generic pattern for all admin paginated queries:
- * - Params are serialized to URLSearchParams.
+ * - Params arrive already parsed (see `@/utils/admin-params`) so the query key
+ *   matches the one the admin server page used to build its `initialData`.
  * - keepPreviousData provides smooth pagination transitions.
  * - staleTime=30s avoids redundant roundtrips on tab switching while mutations invalidate.
  */
 
 /** Fetches paginated products for inventory management. */
-export function useAdminProductsQuery(params: AdminProductsParams = {}) {
+export function useAdminProductsQuery(
+  params: AdminProductsParams,
+  initialData?: AdminPaginatedProductsResponse,
+) {
   return useQuery({
     queryKey: ["admin", "products", params],
     queryFn: async (): Promise<AdminPaginatedProductsResponse> => {
       const sp = new URLSearchParams();
-      if (params.page) sp.set("page", String(params.page));
-      if (params.limit) sp.set("limit", String(params.limit));
+      sp.set("page", String(params.page));
+      sp.set("limit", String(params.limit));
       if (params.search) sp.set("search", params.search);
       if (params.category) sp.set("category", params.category);
-      const qs = sp.toString();
-      const res = await fetch(`/api/admin/products${qs ? `?${qs}` : ""}`);
+      const res = await fetch(`/api/admin/products?${sp.toString()}`);
       if (!res.ok) throw new Error("Failed to load products");
       return res.json();
     },
+    initialData,
     placeholderData: keepPreviousData,
     staleTime: 30_000,
   });
 }
 
 /** Fetches paginated orders for admin order processing. */
-export function useAdminOrdersQuery(params: AdminOrdersParams = {}) {
+export function useAdminOrdersQuery(
+  params: AdminOrdersParams,
+  initialData?: PaginatedOrdersResponse,
+) {
   return useQuery({
     queryKey: ["admin", "orders", params],
     queryFn: async (): Promise<PaginatedOrdersResponse> => {
       const sp = new URLSearchParams();
-      if (params.page) sp.set("page", String(params.page));
-      if (params.limit) sp.set("limit", String(params.limit));
+      sp.set("page", String(params.page));
+      sp.set("limit", String(params.limit));
       if (params.search) sp.set("search", params.search);
-      if (params.status && params.status !== "all")
-        sp.set("status", params.status);
-      const qs = sp.toString();
-      const res = await fetch(`/api/admin/orders${qs ? `?${qs}` : ""}`);
+      if (params.status) sp.set("status", params.status);
+      const res = await fetch(`/api/admin/orders?${sp.toString()}`);
       if (!res.ok) throw new Error("Failed to load orders");
       return res.json();
     },
+    initialData,
     placeholderData: keepPreviousData,
     staleTime: 30_000,
   });
 }
 
 /** Fetches paginated users for admin user management. */
-export function useAdminUsersQuery(params: AdminUsersParams = {}) {
+export function useAdminUsersQuery(
+  params: AdminUsersParams,
+  initialData?: PaginatedUsersResponse,
+) {
   return useQuery({
     queryKey: ["admin", "users", params],
     queryFn: async (): Promise<PaginatedUsersResponse> => {
       const sp = new URLSearchParams();
-      if (params.page) sp.set("page", String(params.page));
-      if (params.limit) sp.set("limit", String(params.limit));
+      sp.set("page", String(params.page));
+      sp.set("limit", String(params.limit));
       if (params.search) sp.set("search", params.search);
       if (params.verified) sp.set("verified", params.verified);
-      if (params.sortBy) sp.set("sortBy", params.sortBy);
-      if (params.sortDir) sp.set("sortDir", params.sortDir);
-      const qs = sp.toString();
-      const res = await fetch(`/api/admin/users${qs ? `?${qs}` : ""}`);
+      sp.set("sortBy", params.sortBy);
+      sp.set("sortDir", params.sortDir);
+      const res = await fetch(`/api/admin/users?${sp.toString()}`);
       if (!res.ok) throw new Error("Failed to load users");
       return res.json();
     },
+    initialData,
     placeholderData: keepPreviousData,
     staleTime: 30_000,
   });
@@ -357,29 +360,24 @@ export interface PaginatedAuditLogsResponse {
   totalPages: number;
 }
 
-interface AdminAuditLogsParams {
-  page?: number;
-  limit?: number;
-  targetType?: string;
-  action?: string;
-  search?: string;
-}
-
-export function useAdminAuditLogsQuery(params: AdminAuditLogsParams = {}) {
+export function useAdminAuditLogsQuery(
+  params: AdminAuditParams,
+  initialData?: PaginatedAuditLogsResponse,
+) {
   return useQuery({
     queryKey: ["admin", "audit", params],
     queryFn: async (): Promise<PaginatedAuditLogsResponse> => {
       const sp = new URLSearchParams();
-      if (params.page) sp.set("page", String(params.page));
-      if (params.limit) sp.set("limit", String(params.limit));
+      sp.set("page", String(params.page));
+      sp.set("limit", String(params.limit));
       if (params.targetType) sp.set("targetType", params.targetType);
       if (params.action) sp.set("action", params.action);
       if (params.search) sp.set("search", params.search);
-      const qs = sp.toString();
-      const res = await fetch(`/api/admin/audit${qs ? `?${qs}` : ""}`);
+      const res = await fetch(`/api/admin/audit?${sp.toString()}`);
       if (!res.ok) throw new Error("Failed to load audit logs");
       return res.json();
     },
+    initialData,
     placeholderData: keepPreviousData,
     staleTime: 30_000,
   });

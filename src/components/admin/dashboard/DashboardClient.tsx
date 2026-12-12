@@ -13,10 +13,18 @@ import { RecentOrdersList } from "./RecentOrdersList";
 import { TaskMenu } from "./TaskMenu";
 import { DashboardSkeleton } from "./DashboardSkeleton";
 import { useAdminDashboard } from "@/hooks/useAdminDashboard";
+import type { AdminDashboardResponse } from "@/hooks/queries";
+
+interface DashboardClientProps {
+  /** Metrics rendered by the server page. */
+  initialData?: AdminDashboardResponse;
+}
 
 /** Renders the executive dashboard with metrics grid, recent orders feed, and quick tasks. */
-export function DashboardClient() {
-  const { metrics, recentOrders, loading, error } = useAdminDashboard();
+export function DashboardClient({ initialData }: DashboardClientProps) {
+  const { metrics, recentOrders, loading, error } = useAdminDashboard(
+    initialData,
+  );
 
   const containerVariants = {
     hidden: { opacity: 0 },

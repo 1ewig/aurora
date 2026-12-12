@@ -1,6 +1,5 @@
 .git
 .github
-.insforge
 .next
 node_modules
 coverage

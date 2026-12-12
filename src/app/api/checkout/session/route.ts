@@ -4,7 +4,8 @@
  * POST /api/checkout/session — initiates a Lemon Squeezy checkout session.
  *
  * The critical flow:
- *  1. Rate-limit by IP (10/min).
+ *  1. Rate-limit by IP (10/min), then schedule a sampled sweep of expired
+ *     reservations and old rate-limit windows.
  *  2. Validate input, merge duplicate cart items (same product + size).
  *  3. Fetch authentic prices from DB (prevents client-side price tampering).
  *  4. Open a DB transaction: lock product_sizes rows FOR UPDATE (sorted by
@@ -29,6 +30,7 @@ import {
 } from "@/utils/sanitize";
 import { rateLimit, getClientIp } from "@/utils/rateLimit";
 import { rethrowIfDynamicServerError } from "@/utils/errors";
+import { scheduleExpiredRowCleanup } from "@/utils/cleanup";
 import crypto from "node:crypto";
 
 export interface CheckoutSessionRequest {
@@ -48,6 +50,9 @@ export async function POST(req: NextRequest) {
     if (!(await rateLimit(ip, "checkout", 10))) {
       return NextResponse.json({ error: "Too many requests" }, { status: 429 });
     }
+
+    // Housekeeping happens after the response; a failed sweep is only logged.
+    scheduleExpiredRowCleanup();
 
     const body: CheckoutSessionRequest = await req.json();
 

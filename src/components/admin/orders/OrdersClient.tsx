@@ -16,20 +16,27 @@ import { Pagination } from "@/components/ui/Pagination";
 import { OrdersTable } from "./OrdersTable";
 import { OrdersSkeleton } from "./OrdersSkeleton";
 import { useOrdersManagement } from "@/hooks/useOrdersManagement";
+import { parseAdminOrdersParams } from "@/utils/admin-params";
+import type { PaginatedOrdersResponse } from "@/hooks/queries";
 
 const OrderDetailModal = dynamic(
   () => import("./OrderDetailModal").then((m) => m.OrderDetailModal),
   { ssr: false },
 );
 
-export function OrdersClient() {
+interface OrdersClientProps {
+  /** First page rendered by the server page for the current URL. */
+  initialData?: PaginatedOrdersResponse;
+}
+
+export function OrdersClient({ initialData }: OrdersClientProps) {
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
 
-  const page = Math.max(1, Number(searchParams.get("page")) || 1);
-  const search = searchParams.get("search") || "";
-  const status = searchParams.get("status") || "all";
+  const queryParams = parseAdminOrdersParams(searchParams);
+  const { page, search } = queryParams;
+  const status = queryParams.status ?? "all";
 
   const {
     orders,
@@ -42,7 +49,7 @@ export function OrdersClient() {
     updatingOrderId,
     isAdmin,
     fetchOrders,
-  } = useOrdersManagement(page, search, status);
+  } = useOrdersManagement(queryParams, initialData);
 
   const [localSearch, setLocalSearch] = useState(search);
   const [prevSearch, setPrevSearch] = useState(search);

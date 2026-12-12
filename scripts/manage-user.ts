@@ -9,37 +9,23 @@
  */
 
 import { Client } from "pg";
-import * as fs from "fs";
 import * as path from "path";
 import * as readline from "readline";
 import { hashPassword } from "better-auth/crypto";
 import * as crypto from "crypto";
+import { loadDotenv } from "./lib/env-file.mts";
 
 const VALID_ROLES = ["user", "admin"] as const;
 type Role = (typeof VALID_ROLES)[number];
 
-// ── Credential loading (mirrors set-role.ts) ──
+// ── Credential loading ──
 
-const dotenvPath = path.resolve(process.cwd(), ".env.local");
-if (fs.existsSync(dotenvPath)) {
-  const envConfig = fs.readFileSync(dotenvPath, "utf-8");
-  for (const line of envConfig.split("\n")) {
-    const match = line.match(/^\s*([\w.-]+)\s*=\s*(.*)?\s*$/);
-    if (match) {
-      const key = match[1];
-      let value = match[2] || "";
-      value = value.trim();
-      if (value.startsWith('"') && value.endsWith('"')) {
-        value = value.slice(1, -1);
-      }
-      process.env[key] = value;
-    }
-  }
-}
+loadDotenv(path.resolve(process.cwd(), ".env.local"));
 
-const DATABASE_URL = process.env.DATABASE_URL;
+const DATABASE_URL =
+  process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
 if (!DATABASE_URL) {
-  console.error("Error: DATABASE_URL not found in .env.local");
+  console.error("Error: DATABASE_URL_UNPOOLED not found in .env.local");
   process.exit(1);
 }
 

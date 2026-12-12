@@ -2,7 +2,9 @@
  * Aurora — src/app/api/admin/products/route.ts
  *
  * GET  /api/admin/products — paginated admin product listing with nested
- *       images, sizes, and details (uses json_agg subqueries).
+ *       images, sizes, and details (uses json_agg subqueries). The query
+ *       lives in `@/utils/admin-queries.server` so the inventory page can
+ *       render the first page on the server.
  * POST /api/admin/products — creates a new product in a transaction:
  *       inserts base row + related images/sizes/details, checks for
  *       duplicate ID/slug, invalidates cache tags, and logs an audit entry.
@@ -11,9 +13,11 @@
  */
 
 import { NextResponse } from "next/server";
-import { pool, withTransaction } from "@/utils/db";
+import { withTransaction } from "@/utils/db";
 import { requireAdmin } from "@/utils/admin";
 import { logAudit } from "@/utils/audit";
+import { getAdminProducts } from "@/utils/admin-queries.server";
+import { parseAdminProductsParams } from "@/utils/admin-params";
 import { revalidateTag } from "next/cache";
 import { rethrowIfDynamicServerError } from "@/utils/errors";
 import { createProductSchema } from "@/utils/schemas";
@@ -24,93 +28,9 @@ export async function GET(request: Request) {
     if (error) return error;
 
     const { searchParams } = new URL(request.url);
-    const page = Math.max(1, Number(searchParams.get("page")) || 1);
-    const limit = Math.min(
-      100,
-      Math.max(1, Number(searchParams.get("limit")) || 20),
-    );
-    const offset = (page - 1) * limit;
-    const search = searchParams.get("search") || "";
-    const category = searchParams.get("category") || "";
+    const data = await getAdminProducts(parseAdminProductsParams(searchParams));
 
-    /*
-     * Build dynamic WHERE clause with parameterized queries.
-     * paramIndex tracks the $N position for pg parameter binding,
-     * incremented per condition to avoid collisions.
-     */
-    const conditions: string[] = [];
-    const params: any[] = [];
-    let paramIndex = 1;
-
-    if (search) {
-      conditions.push(`p.name ILIKE $${paramIndex++}`);
-      params.push(`%${search}%`);
-    }
-
-    if (category) {
-      conditions.push(`p.category = $${paramIndex++}`);
-      params.push(category);
-    }
-
-    const whereClause =
-      conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-
-    /*
-     * Single-roundtrip query using json_agg subqueries to consolidate
-     * related rows (images, sizes, details) into JSON arrays.
-     * COUNT(*) OVER() provides total count without a separate query.
-     */
-    const result = await pool.query(
-      `
-      SELECT
-        p.id,
-        p.slug,
-        p.name,
-        p.category,
-        p.price,
-        p.badge,
-        p.image,
-        p.alt_text as "altText",
-        p.span,
-        p.aspect_ratio as "aspectRatio",
-        p.description,
-        (
-          SELECT COALESCE(json_agg(image_url ORDER BY id), '[]'::json)
-          FROM product_images
-          WHERE product_id = p.id
-        ) as images,
-        (
-          SELECT COALESCE(json_agg(json_build_object('size', size, 'stock', stock) ORDER BY id), '[]'::json)
-          FROM product_sizes
-          WHERE product_id = p.id
-        ) as sizes,
-        (
-          SELECT COALESCE(json_agg(detail ORDER BY id), '[]'::json)
-          FROM product_details
-          WHERE product_id = p.id
-        ) as details,
-        COUNT(*) OVER() AS total
-      FROM products p
-      ${whereClause}
-      ORDER BY p.created_at DESC
-      LIMIT $${paramIndex++} OFFSET $${paramIndex++}
-    `,
-      [...params, limit, offset],
-    );
-
-    const total = result.rows.length > 0 ? Number(result.rows[0].total) : 0;
-    const products = result.rows.map((row) => ({
-      ...row,
-      price: Number(row.price),
-    }));
-
-    return NextResponse.json({
-      products,
-      total,
-      page,
-      limit,
-      totalPages: Math.ceil(total / limit),
-    });
+    return NextResponse.json(data);
   } catch (err) {
     rethrowIfDynamicServerError(err);
     console.error("Failed to list products:", err);

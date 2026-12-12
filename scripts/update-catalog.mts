@@ -3,20 +3,29 @@
  * ==================
  *
  * All-rounder catalog management script.
- * Can sync full catalog, add new products, or delete products interactively.
- * Auto-synchronizes local src/data/*.ts and updates the InsForge database/storage
- * across all five buckets (product-media, lookbook-media, editorial-media, material-media, category-media).
+ * Can sync the full catalog, add new products, or delete products interactively.
+ * Auto-synchronizes local src/data/*.ts and updates the Neon database and the
+ * media bucket (prefixes: products/, lookbook/, editorial/, materials/,
+ * categories/).
  *
  * Usage:
  *   bun scripts/update-catalog.mts
  */
 
-import { createAdminClient } from "@insforge/sdk";
 import { Client } from "pg";
 import * as fs from "fs";
 import * as path from "path";
 import * as readline from "readline";
-import { execSync } from "child_process";
+import { loadDotenv } from "./lib/env-file.mts";
+import {
+  buildStorageUrl,
+  bucketName,
+  createStorageClient,
+  deleteKeys,
+  listKeys,
+  localPathToKey,
+  putFile,
+} from "./lib/storage.mts";
 
 // Reads definitions
 import {
@@ -51,44 +60,16 @@ function askQuestion(query: string): Promise<string> {
 //  Credential loading
 // ════════════════════════════════════════════════════════
 
-const projectJsonPath = path.resolve(
-  process.cwd(),
-  ".insforge",
-  "project.json",
-);
 const dotenvPath = path.resolve(process.cwd(), ".env.local");
+loadDotenv(dotenvPath);
 
-if (!fs.existsSync(projectJsonPath)) {
-  console.error(
-    "Error: .insforge/project.json not found.\n" +
-      "Run `bunx @insforge/cli create` or `bunx @insforge/cli link` first.",
-  );
-  process.exit(1);
-}
-
-const projectJson = JSON.parse(fs.readFileSync(projectJsonPath, "utf-8"));
-const ossHost: string = projectJson.oss_host;
-const apiKey: string = projectJson.api_key;
-
-if (fs.existsSync(dotenvPath)) {
-  const envConfig = fs.readFileSync(dotenvPath, "utf-8");
-  for (const line of envConfig.split("\n")) {
-    const match = line.match(/^\s*([\w.-]+)\s*=\s*(.*)?\s*$/);
-    if (match) {
-      const key = match[1];
-      let value = match[2] || "";
-      value = value.trim();
-      if (value.startsWith('"') && value.endsWith('"')) {
-        value = value.slice(1, -1);
-      }
-      process.env[key] = value;
-    }
-  }
-}
-
-const DATABASE_URL = process.env.DATABASE_URL;
+const DATABASE_URL =
+  process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
 if (!DATABASE_URL) {
-  console.error("Error: DATABASE_URL not found in .env.local");
+  console.error(
+    "Error: DATABASE_URL_UNPOOLED (or DATABASE_URL) not found in .env.local.\n" +
+      "Run scripts/neon-bootstrap.mts first.",
+  );
   process.exit(1);
 }
 
@@ -161,70 +142,23 @@ ${all.map(serializeProduct).join(",\n")}
 }
 
 // ════════════════════════════════════════════════════════
-//  Buckets Configuration
+//  Storage helpers
 // ════════════════════════════════════════════════════════
 
-const BUCKET = "product-media";
-
-const BUCKETS = {
-  products: "product-media",
-  lookbook: "lookbook-media",
-  editorial: "editorial-media",
-  materials: "material-media",
-  categories: "category-media",
-};
-
-function getBucketAndKey(localRelPath: string): {
-  bucket: string;
-  storageKey: string;
-} {
-  if (localRelPath.startsWith("/images/lookbook/")) {
-    return {
-      bucket: BUCKETS.lookbook,
-      storageKey: localRelPath.replace(/^\/images\/lookbook\//, ""),
-    };
-  } else if (localRelPath.startsWith("/images/editorial/")) {
-    return {
-      bucket: BUCKETS.editorial,
-      storageKey: localRelPath.replace(/^\/images\/editorial\//, ""),
-    };
-  } else if (localRelPath.startsWith("/images/materials/")) {
-    return {
-      bucket: BUCKETS.materials,
-      storageKey: localRelPath.replace(/^\/images\/materials\//, ""),
-    };
-  } else if (localRelPath.startsWith("/images/categories/")) {
-    return {
-      bucket: BUCKETS.categories,
-      storageKey: localRelPath.replace(/^\/images\/categories\//, ""),
-    };
-  } else {
-    const key = localRelPath.replace(/^\/images\//, "");
-    return {
-      bucket: BUCKETS.products,
-      storageKey: key,
-    };
-  }
-}
-
-function buildStorageUrl(bucketName: string, bucketKey: string): string {
-  const encodedKey = bucketKey.split("/").map(encodeURIComponent).join("%2F");
-  return `${ossHost}/api/storage/buckets/${bucketName}/objects/${encodedKey}`;
-}
-
-function getStorageKeyFromUrl(
-  url: string,
-  bucketName: string = "product-media",
-): string | null {
+/** Extracts an object key from a stored URL or local path. */
+function keyFromUrl(url: string): string | null {
   if (!url) return null;
-  const prefix = `/api/storage/buckets/${bucketName}/objects/`;
-  const index = url.indexOf(prefix);
-  if (index !== -1) {
-    const encodedKey = url.substring(index + prefix.length).split("?")[0];
+  const base = (process.env.NEXT_PUBLIC_STORAGE_BASE_URL || "").replace(
+    /\/+$/,
+    "",
+  );
+  const prefix = `${base}/${bucketName()}/`;
+  if (url.startsWith(prefix)) {
+    const encoded = url.slice(prefix.length).split(/[?#]/)[0];
     try {
-      return decodeURIComponent(encodedKey);
+      return decodeURIComponent(encoded);
     } catch {
-      return encodedKey;
+      return encoded;
     }
   }
   if (url.startsWith("/images/")) {
@@ -233,121 +167,60 @@ function getStorageKeyFromUrl(
   return null;
 }
 
-async function ensureBucketsExist(
-  _admin: ReturnType<typeof createAdminClient>,
-): Promise<void> {
-  const bucketsList = execSync(`bunx @insforge/cli storage buckets`, {
-    encoding: "utf-8",
-  });
-
-  for (const bucketName of Object.values(BUCKETS)) {
-    if (bucketsList.includes(bucketName)) {
-      console.log(`  Bucket "${bucketName}" exists.`);
-    } else {
-      console.log(`  Bucket "${bucketName}" not found. Creating...`);
-      try {
-        const createOut = execSync(
-          `bunx @insforge/cli storage create-bucket ${bucketName}`,
-          { encoding: "utf-8" },
-        );
-        console.log(`  ${createOut.trim()}`);
-      } catch (err: any) {
-        console.error(
-          `  Failed to create bucket "${bucketName}":`,
-          err.message || err,
-        );
-        process.exit(1);
-      }
-    }
-  }
-}
-
-// ════════════════════════════════════════════════════════
-//  Storage Upload and Overwrite
-// ════════════════════════════════════════════════════════
-
-async function uploadAndOverwriteImage(
-  admin: ReturnType<typeof createAdminClient>,
-  localRelPath: string,
-  existingKeys: Record<string, Set<string>>,
-): Promise<string> {
-  const fullPath = path.resolve(
+function resolveFullPath(localRelPath: string): string {
+  return path.resolve(
     process.cwd(),
     "public",
     localRelPath.replace(/^\//, ""),
   );
-  const { bucket, storageKey } = getBucketAndKey(localRelPath);
+}
+
+async function uploadAndOverwriteImage(
+  s3: ReturnType<typeof createStorageClient>,
+  localRelPath: string,
+  existingKeys: Set<string>,
+): Promise<string> {
+  const key = localPathToKey(localRelPath);
+  const fullPath = resolveFullPath(localRelPath);
 
   if (!fs.existsSync(fullPath)) {
     console.warn(
-      `  Warning: Local file not found: ${fullPath}. Database will use raw path placeholder.`,
+      `  Warning: Local file not found: ${fullPath}. Database will use the URL placeholder.`,
     );
-    return buildStorageUrl(bucket, storageKey);
+    return buildStorageUrl(key);
   }
 
-  if (existingKeys[bucket]?.has(storageKey)) {
-    console.log(
-      `  Asset already exists in "${bucket}": "${storageKey}". Skipping upload.`,
-    );
-    return buildStorageUrl(bucket, storageKey);
+  if (existingKeys.has(key)) {
+    console.log(`  Asset already exists in the bucket: "${key}".`);
+    return buildStorageUrl(key);
   }
 
-  const buffer = fs.readFileSync(fullPath);
-  const blob = new Blob([buffer], { type: "image/webp" });
-
-  console.log(`  Uploading to "${bucket}": "${storageKey}"`);
-  const { data, error } = await admin.storage
-    .from(bucket)
-    .upload(storageKey, blob);
-
-  if (error) {
-    console.warn(
-      `  Warning: upload error for "${storageKey}" in "${bucket}", using fallback. Details:`,
-      error.message,
-    );
-    return buildStorageUrl(bucket, storageKey);
-  }
-
-  return data?.url || buildStorageUrl(bucket, storageKey);
+  console.log(`  Uploading "${key}"`);
+  await putFile(s3, key, fullPath);
+  existingKeys.add(key);
+  return buildStorageUrl(key);
 }
 
-// ════════════════════════════════════════════════════════
-//  Operations
-// ════════════════════════════════════════════════════════
-
 async function getExistingKeys(
-  admin: ReturnType<typeof createAdminClient>,
-): Promise<Record<string, Set<string>>> {
-  const existingKeys: Record<string, Set<string>> = {};
-  for (const bucketName of Object.values(BUCKETS)) {
-    existingKeys[bucketName] = new Set<string>();
-    try {
-      const { data: listData } = await admin.storage
-        .from(bucketName)
-        .list({ limit: 1000 });
-      const objects =
-        (listData as any)?.data || (listData as any)?.objects || [];
-      for (const obj of objects) {
-        existingKeys[bucketName].add(obj.key);
-      }
-    } catch (err: any) {
-      console.warn(
-        `Warning pre-populating keys for "${bucketName}": ${err.message || err}`,
-      );
-    }
+  s3: ReturnType<typeof createStorageClient>,
+): Promise<Set<string>> {
+  try {
+    return await listKeys(s3);
+  } catch (err: any) {
+    console.warn(`Warning listing bucket contents: ${err.message || err}`);
+    return new Set<string>();
   }
-  return existingKeys;
 }
 
 async function uploadCatalogImages(
-  admin: ReturnType<typeof createAdminClient>,
+  s3: ReturnType<typeof createStorageClient>,
   productsList: Product[],
   lookbookList: typeof lookbookSlides = [],
   editorialList: typeof editorialItems = [],
   materialsList: typeof materials = [],
   categoryList: typeof categoryDataList = [],
 ) {
-  const existingKeys = await getExistingKeys(admin);
+  const existingKeys = await getExistingKeys(s3);
   const urlMap = new Map<string, string>();
 
   // Gather unique image paths
@@ -376,7 +249,7 @@ async function uploadCatalogImages(
   console.log(`Syncing ${imagePaths.size} media assets in parallel...`);
   await Promise.all(
     Array.from(imagePaths).map(async (imgPath) => {
-      const url = await uploadAndOverwriteImage(admin, imgPath, existingKeys);
+      const url = await uploadAndOverwriteImage(s3, imgPath, existingKeys);
       urlMap.set(imgPath, url);
     }),
   );
@@ -549,14 +422,11 @@ async function addProductInteractively() {
     return;
   }
 
-  console.log(
-    "\nInitializing InsForge client and verifying storage buckets...",
-  );
-  const admin = createAdminClient({ baseUrl: ossHost, apiKey });
-  await ensureBucketsExist(admin);
+  console.log("\nInitializing storage client...");
+  const s3 = createStorageClient();
 
   console.log("Uploading images...");
-  const urlMap = await uploadCatalogImages(admin, newProducts, [], [], [], []);
+  const urlMap = await uploadCatalogImages(s3, newProducts, [], [], [], []);
 
   console.log("Inserting products into the database...");
   for (const product of newProducts) {
@@ -642,7 +512,7 @@ async function deleteProductInteractively() {
   }
 
   // Remove orphaned storage keys
-  const admin = createAdminClient({ baseUrl: ossHost, apiKey });
+  const s3 = createStorageClient();
   console.log(`Checking storage usage for ${imageUrls.size} asset(s)...`);
   for (const url of imageUrls) {
     const { rows: usageRows } = await client.query(
@@ -655,25 +525,17 @@ async function deleteProductInteractively() {
     );
     const count = parseInt(usageRows[0].count, 10);
     if (count === 0) {
-      const bucketName =
-        Object.values(BUCKETS).find((b) =>
-          url.includes(`/api/storage/buckets/${b}/`),
-        ) || BUCKET;
-      const storageKey = getStorageKeyFromUrl(url, bucketName);
-      if (storageKey) {
-        console.log(
-          `  Deleting unused storage key: "${storageKey}" from "${bucketName}"...`,
-        );
-        const { error } = await admin.storage
-          .from(bucketName)
-          .remove(storageKey);
-        if (error) {
-          console.warn(
-            `  Warning: failed to delete "${storageKey}" from storage:`,
-            error.message,
-          );
-        } else {
+      const key = keyFromUrl(url);
+      if (key) {
+        console.log(`  Deleting unused storage key: "${key}"...`);
+        try {
+          await deleteKeys(s3, [key]);
           console.log(`  ✓ Wiped from storage.`);
+        } catch (err: any) {
+          console.warn(
+            `  Warning: failed to delete "${key}" from storage:`,
+            err.message || err,
+          );
         }
       }
     } else {
@@ -693,11 +555,7 @@ async function deleteProductInteractively() {
 
 async function runSyncCatalog() {
   console.log("\n=== Operation: Full Catalog Sync ===");
-  const admin = createAdminClient({ baseUrl: ossHost, apiKey });
-
-  // Verify all storage buckets exist before proceeding
-  console.log("\n=== Phase 1: Verifying storage buckets ===");
-  await ensureBucketsExist(admin);
+  const s3 = createStorageClient();
 
   // Gather unique products
   const productMap = new Map<string, Product>();
@@ -718,9 +576,9 @@ async function runSyncCatalog() {
   addProducts(allProducts);
   const uniqueProducts = Array.from(productMap.values());
 
-  console.log("\n=== Phase 2: Uploading and syncing media assets ===");
+  console.log("\n=== Phase 1: Uploading and syncing media assets ===");
   const urlMap = await uploadCatalogImages(
-    admin,
+    s3,
     uniqueProducts,
     lookbookSlides,
     editorialItems,
@@ -728,11 +586,11 @@ async function runSyncCatalog() {
     categoryDataList,
   );
 
-  console.log("\n=== Phase 3: Connecting to database ===");
+  console.log("\n=== Phase 2: Connecting to database ===");
   const client = new Client({ connectionString: DATABASE_URL });
   await client.connect();
 
-  console.log("\n=== Phase 4: Syncing categories ===");
+  console.log("\n=== Phase 3: Syncing categories ===");
   for (const cat of categoryDataList) {
     const imageUrl = urlMap.get(cat.image) || cat.image;
     console.log(`Syncing category: "${cat.name}"`);
@@ -756,12 +614,12 @@ async function runSyncCatalog() {
     }
   }
 
-  console.log("\n=== Phase 5: Syncing products and details ===");
+  console.log("\n=== Phase 4: Syncing products and details ===");
   for (const product of uniqueProducts) {
     await syncProductToDb(client, product, urlMap);
   }
 
-  console.log("\n=== Phase 6: Syncing lookbook slides ===");
+  console.log("\n=== Phase 5: Syncing lookbook slides ===");
   for (const slide of lookbookSlides) {
     const imageUrl = urlMap.get(slide.originalImage) || slide.originalImage;
     console.log(`Syncing lookbook slide: ${slide.slideNumber}`);
@@ -803,7 +661,7 @@ async function runSyncCatalog() {
     }
   }
 
-  console.log("\n=== Phase 7: Syncing editorial content ===");
+  console.log("\n=== Phase 6: Syncing editorial content ===");
   for (const item of editorialItems) {
     const imageUrl = urlMap.get(item.originalImage) || item.originalImage;
     console.log(`Syncing editorial item: "${item.id}"`);
@@ -843,7 +701,7 @@ async function runSyncCatalog() {
     }
   }
 
-  console.log("\n=== Phase 8: Syncing materials ===");
+  console.log("\n=== Phase 7: Syncing materials ===");
   for (const mat of materials) {
     const imageUrl = urlMap.get(mat.image) || mat.image;
     console.log(`Syncing material: "${mat.name}"`);

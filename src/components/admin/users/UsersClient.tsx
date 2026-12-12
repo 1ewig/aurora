@@ -17,6 +17,8 @@ import { UsersTable } from "./UsersTable";
 import { UsersSkeleton } from "./UsersSkeleton";
 import { useUsersManagement } from "@/hooks/useUsersManagement";
 import type { SortKey } from "@/hooks/useUsersManagement";
+import { parseAdminUsersParams } from "@/utils/admin-params";
+import type { PaginatedUsersResponse } from "@/hooks/queries";
 
 const UserDetailModal = dynamic(
   () => import("./UserDetailModal").then((m) => m.UserDetailModal),
@@ -33,16 +35,19 @@ export type {
   FilterVerified,
 } from "@/hooks/useUsersManagement";
 
-export function UsersClient() {
+interface UsersClientProps {
+  /** First page rendered by the server page for the current URL. */
+  initialData?: PaginatedUsersResponse;
+}
+
+export function UsersClient({ initialData }: UsersClientProps) {
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
 
-  const page = Math.max(1, Number(searchParams.get("page")) || 1);
-  const urlSearch = searchParams.get("search") || "";
-  const verified = searchParams.get("verified") || "all";
-  const sortBy = searchParams.get("sortBy") || "createdAt";
-  const sortDirParam = searchParams.get("sortDir") || "desc";
+  const queryParams = parseAdminUsersParams(searchParams);
+  const { page, search: urlSearch, sortBy, sortDir: sortDirParam } = queryParams;
+  const verified = queryParams.verified ?? "all";
 
   const {
     users,
@@ -64,7 +69,7 @@ export function UsersClient() {
     handleToggleVerify,
     handleRoleChange,
     handleDelete,
-  } = useUsersManagement(page, urlSearch, verified, sortBy, sortDirParam);
+  } = useUsersManagement(queryParams, initialData);
 
   const [localSearch, setLocalSearch] = useState(urlSearch);
   const [prevUrlSearch, setPrevUrlSearch] = useState(urlSearch);
