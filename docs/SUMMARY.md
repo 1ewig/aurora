@@ -28,7 +28,7 @@
 | **Authentication**     | Better Auth 1.6 (email/password)    | Own `better_auth` schema and pool, edge session validation, sliding 7-day cookie windows.                                |
 | **Payments**           | Lemon Squeezy (REST API + Webhooks) | Dynamic checkout session generation and cryptographically verified webhook order fulfillment.                            |
 | **Client State**       | Zustand 5                           | Cart persisted in `localStorage` (`useCartStore`); SSR-safe React Context auth store (`useAuthStore`).                   |
-| **Server State**       | TanStack React Query 5              | Server cache: 5m stale / 10m GC. Admin queries use `staleTime: 0` + `keepPreviousData`.                                  |
+| **Server State**       | TanStack React Query 5              | Server cache: 5m stale / 10m GC. Admin queries use 30s `staleTime` + `keepPreviousData`, seeded from the server page.    |
 | **Styling & Motion**   | Tailwind CSS 4 + Framer Motion 12   | Minimalist luxury design tokens (`@theme`); Framer Motion entrance and drawer transitions.                               |
 | **Asset Pipeline**     | Sharp 0.34 (`optimize-images.ts`)   | Offline WebP conversion for committed assets; Next.js `remotePatterns` for runtime AVIF/WebP.                            |
 | **Email Transport**    | Nodemailer 9 + Brevo SMTP           | Transactional verification and order emails; silent-skip in local development when unconfigured.                         |
@@ -62,6 +62,7 @@ RSC Page (src/app/) ──renders──▶ XxxClient.tsx (Client Orchestrator)
 
 - **Server-to-Client Hydration:** Server pages pass `initialData` into client orchestrators to eliminate client-side fetching waterfalls and ensure instant first-render displays. This applies to the admin console too: each admin list page (`/admin/orders`, `/users`, `/inventory`, `/activity`, `/dashboard`) resolves its URL filters inside `<Suspense>`, loads the first page through `@/utils/admin-queries.server`, and seeds the matching React Query key. Those same query functions back the `/api/admin/*` route handlers, so the SSR payload and the API cannot diverge, and `@/utils/admin-params` keeps the query key identical on both sides.
 - **Streaming & Suspense Boundaries:** The root layout wraps `AuthInitializer` in `<Suspense fallback={null}>` so session verification never blocks initial HTML streaming. Checkout success wraps query consumers in `<Suspense>` to prevent whole-page CSR bailouts.
+- **Analytics:** `AnalyticsBoundary` (`src/components/analytics/AnalyticsBoundary.tsx`) renders Vercel Analytics from the framework-agnostic `@vercel/analytics/react` build, not `@vercel/analytics/next`. The Next.js build derives the route name with `useParams()`/`useSearchParams()`/`usePathname()`, which suspends during the prerender pass on `/products/[slug]` and `/products/category/[category]` and trips the `CLIENT_HOOK_DYNAMIC` insight — no `<Suspense>` boundary covers that pass. The React build reads no router state; its injected script auto-tracks pageviews from the URL and history changes, so pageviews group by real path rather than by route template.
 
 ---
 
@@ -115,7 +116,7 @@ The App Router tree is partitioned into four explicit route groups:
 | **Storefront `(store)`** | `/`, `/products/*`, `/story`, `/checkout/*`           | Public / Guest        | None                                  | Indexed, semantic metadata, JSON-LD |
 | **Auth Flows `(auth)`**  | `/login`, `/register`, `/verify`, `/reset-password`   | Public / Guest        | Redirect if authed                    | `robots: noindex`                   |
 | **Customer `(user)`**    | `/profile`, `/profile/orders`                         | Authed Customer       | Edge proxy (`proxy.ts`) + Layout gate | `robots: noindex`                   |
-| **Admin `(admin)`**      | `/admin/dashboard`, `/users`, `/orders`, `/inventory` | Admin (Role $\ge$ 10) | Edge proxy + Layout gate + API checks | `robots: noindex`                   |
+| **Admin `(admin)`**      | `/admin/{dashboard,users,orders,inventory,activity}`  | Admin (Role $\ge$ 10) | Edge proxy + Layout gate + API checks | `robots: noindex`                   |
 
 - **API Route Tiers:**
   - _Public Read:_ `/api/products*`, `/api/categories`, `/api/editorial`, `/api/landing` (cached via Next.js 16 `'use cache'`).
@@ -145,11 +146,11 @@ The App Router tree is partitioned into four explicit route groups:
 2. **Standard Verification Order:** Always run `bun run lint` $\to$ `bun run typecheck` $\to$ `bun run test` $\to$ `bun run build`. GitHub Actions CI runs lint, type check and test on every push. `bun run typecheck` is `bun check` (TypeScript 7 native checker, same rules as the build); `next build` type-checks with the project-local `tsc`.
 3. **No Server Actions:** Aurora deliberately avoids Next.js Server Actions. All server mutations must be implemented as REST API route handlers in `src/app/api/`.
 4. **No ORM:** All database queries must be raw, parameterized SQL (`$1, $2`) via the `pg` pool (`@/utils/db`). Never interpolate unsanitized strings into SQL.
-5. **No DB Imports in Client Code:** Server utilities (`@/utils/db`, `@/lib/auth`, `@/utils/admin`) are protected with `'server-only'`. Client data access flows exclusively through API routes.
+5. **No DB Imports in Client Code:** `@/utils/admin`, `@/utils/admin-queries.server` and `@/utils/storage.server` are protected with `'server-only'`; `@/utils/db` is only ever imported by route handlers, server pages and those server modules. Client data access flows exclusively through API routes — server pages may query the database directly, but only to build the `initialData` they hydrate.
 6. **Active Edge Protection in `src/proxy.ts`:** In Next.js 16, edge middleware is renamed to `proxy`. [`src/proxy.ts`](file:///c:/Users/Asad/Desktop/Desktop/projects/aurora/src/proxy.ts) exporting `proxy` is the active security edge gating `/profile/*` and `/admin*`. Keep cookie fast-paths in sync with Better Auth.
 7. **Never Swallow `DynamicServerError`:** Route handler catch blocks must call `rethrowIfDynamicServerError(error)` before error responses so Next.js internal prerender signals propagate correctly.
 8. **PostgreSQL 1-Second Pool Idle Timeout:** The database pool in `@/utils/db` sets `idleTimeoutMillis: 1000`. Do not increase or remove this; it is mandatory for `next build` to close open connections and exit cleanly.
-9. **Tests Mock Database Calls:** Vitest tests do not require a live database connection; all queries are mocked via `vi.mock("@/utils/db")`.
+9. **Tests Mock Database Calls:** Vitest tests do not require a live database connection; queries and the admin guards are mocked via `vi.mock("@/utils/db")` and `vi.mock("@/utils/admin")`. `vitest.config.ts` aliases `server-only` to its no-op build, because Vitest does not set the `react-server` condition that the real module requires.
 10. **Test Coverage Provider:** Use `bun run test:coverage` (configured with `@vitest/coverage-istanbul`). Do not use v8 coverage under Bun because `node:inspector` APIs are unsupported.
 11. **Raw Body Before Parsing in Webhooks:** The Lemon Squeezy webhook endpoint must read `await req.text()` before parsing JSON to preserve cryptographic signature verification via `crypto.timingSafeEqual`.
 12. **Audit Admin Mutations:** All mutating admin endpoints (`/api/admin/*`) must invoke `logAudit()` to record actor ID, action, target, and before/after metadata diffs in `audit_logs`.
