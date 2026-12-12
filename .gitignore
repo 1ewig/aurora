@@ -16,7 +16,10 @@ coverage/
 .DS_Store
 Thumbs.db
 
-# InsForge & AI agent skills
+# Neon CLI context
+.neon
+
+# Legacy InsForge & AI agent skills
 .insforge
 .agent
 .agents
