@@ -134,11 +134,14 @@ bun install
 # 2. Configure environment variables
 cp .env.example .env.local
 
-# 3. Setup database and seed catalog assets
-bun scripts/setup-db.js
-bun scripts/upload-and-seed.mts
+# 3. Provision Neon Postgres + object storage (writes the database and AWS_* block)
+NEON_API_KEY="napi_..." bun run db:bootstrap
 
-# 4. Start local development server
+# 4. Create the schema and seed the catalog
+bun run db:setup
+bun run db:seed
+
+# 5. Start local development server
 bun run dev
 ```
 
@@ -154,7 +157,7 @@ Aurora maintains a strict verification pipeline:
 # High-speed static analysis
 bun run lint
 
-# Vitest test suite (24 suites, 232 tests with mocked DB)
+# Vitest test suite (26 files, 251 tests with mocked DB)
 bun run test
 
 # Next.js 16 production build & TypeScript validation

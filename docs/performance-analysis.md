@@ -264,16 +264,16 @@ Polls `/api/orders?lsOrderId=` with 1.5s between retries (max 10 attempts). Avoi
 
 ---
 
-## 19. Product reservations with 35-min TTL + scheduled cleanup
+## 19. Product reservations with 35-min TTL + sampled cleanup
 
-`product_reservations` uses `NOW() + INTERVAL '35 minutes'` expiry, with queries filtering on `WHERE expires_at > NOW()` (passive TTL). In addition, a `pg_cron` job (`cleanup-expired-reservations`, every 5 minutes) purges expired rows, and a second hourly job (`cleanup-rate-limits`) purges stale rate-limit windows — both scheduled in `scripts/create-tables.sql`.
+`product_reservations` uses `NOW() + INTERVAL '35 minutes'` expiry, with queries filtering on `WHERE expires_at > NOW()` (passive TTL). `src/utils/cleanup.ts` additionally purges expired reservations and rate-limit windows older than an hour, scheduled with `after()` on roughly 5% of checkout sessions — never inside the checkout transaction. Neon's `pg_cron` was deliberately not used: it only runs while the compute is awake, and the sampled sweep keeps row growth bounded without a scheduler to maintain.
 
 **Sources:**
 
 - [PostgreSQL date/time functions](https://www.postgresql.org/docs/current/functions-datetime.html): standard interval arithmetic
 - General PostgreSQL pattern: passive TTL via `WHERE expires_at > NOW()` is well-documented and preferred over scheduled cleanup for simple expiry
 
-**Estimated gain: near-zero maintenance overhead** — passive TTL filtering keeps queries correct without a scheduler, and the 5-minute cron bounds table growth so expired reservations cannot accumulate between queries.
+**Estimated gain: near-zero maintenance overhead** — passive TTL filtering keeps queries correct without a scheduler, and the sampled sweep bounds table growth so expired reservations cannot accumulate between queries.
 
 ---
 

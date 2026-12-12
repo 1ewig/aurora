@@ -101,7 +101,7 @@ Checkout follows an atomic, pessimistic locking workflow to guarantee stock cons
 - **Soft Reservation Semantics:** Stock is never decremented during checkout session creation. It is locked with `FOR UPDATE` and held as a 35-minute reservation in `product_reservations`. Stock decrement occurs strictly within the verified webhook transaction.
 - **Order State Machine:** Orders transition monotonically: `pending` $\to$ `confirmed` $\to$ `shipped` $\to$ `delivered`. A terminal `cancelled` status can be set from any active state via admin updates with audit logging (`{from, to}`).
 - **Webhook Idempotency:** Webhook events are deduplicated via `processed_webhooks` (`ls_event_id` unique constraint) and `orders.ls_order_id`. Non-`order_created` events return `200 OK` and are safely acknowledged.
-- **Automated Cron Cleanups:** Background cron schedules clean up expired stock reservations every 5 minutes and purge stale rate-limit windows every hour.
+- **Sampled Post-Response Cleanup:** `@/utils/cleanup` deletes expired stock reservations and stale rate-limit windows after a small share of checkout responses (`after()`, ~5%), so no request waits on housekeeping and query correctness never depends on it.
 - **Success Polling:** `/checkout/success` polls `/api/orders?lsOrderId=...` (up to 10× at 1.5s intervals) to retrieve the official order number before clearing the Zustand cart.
 
 ---

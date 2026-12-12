@@ -1,7 +1,7 @@
 -- Aurora — Database tables
 -- Master DDL for the Neon Postgres database.
 -- Run through the direct (unpooled) connection string, because it creates
--- schemas and triggers. scripts/setup-db.js and scripts/upload-and-seed.mts
+-- schemas and triggers. scripts/setup-db.mts and scripts/upload-and-seed.mts
 -- apply it; running it twice is safe.
 --
 -- There are no row-level security policies: the app owns every table and

@@ -55,6 +55,9 @@ The bootstrap writes the database and storage block. Fill in the rest in `.env.l
 | `AWS_REGION`                      | Written by `db:bootstrap` (`us-east-1` for `aws-us-east-1`)                                                  |
 | `STORAGE_BUCKET`                  | Written by `db:bootstrap` (`aurora-media`)                                                                   |
 | `NEXT_PUBLIC_STORAGE_BASE_URL`    | Written by `db:bootstrap` — public base URL of the storage endpoint                                          |
+| `NEON_PROJECT_ID`                 | Written by `db:bootstrap` — used to re-attach with `--project-id`                                            |
+| `NEON_BRANCH_ID`                  | Written by `db:bootstrap` — the branch the schema and bucket live on                                         |
+| `NEON_API_KEY`                    | Neon Console → Organization → Settings → API keys (bootstrap only; the app never reads it)                   |
 | `BETTER_AUTH_SECRET`              | Generate: `bun -e "console.log(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'))"` |
 | `BETTER_AUTH_URL`                 | `http://localhost:3000` (dev) or production URL                                                              |
 | `NEXT_PUBLIC_BETTER_AUTH_URL`     | Same as `BETTER_AUTH_URL`                                                                                    |
@@ -174,6 +177,26 @@ Set these variables in your deployment platform:
 
 ---
 
+## Step 8 — Configure Lemon Squeezy Webhooks
+
+To capture sandbox payment events and fulfill orders automatically, setup the webhook endpoint:
+
+1. **Expose Local Development Port:** Expose port 3000 using ngrok or similar tunneling tools:
+   ```bash
+   bunx ngrok http 3000
+   ```
+2. **Register URL in Dashboard:**
+   - Go to your Lemon Squeezy Dashboard → **Settings ➔ Webhooks**.
+   - Click **+ Add Webhook**.
+   - **Callback URL**:
+     - Development: `https://<your-ngrok-subdomain>.ngrok-free.dev/api/webhooks/lemonsqueezy`
+     - Production: `https://<your-domain>/api/webhooks/lemonsqueezy`
+   - **Signing Secret**: Set the exact same string configured in your `LEMON_SQUEEZY_WEBHOOK_SECRET` variable.
+   - **Events**: Check the **`order_created`** event.
+   - Click **Save**.
+
+---
+
 ## Summary of files involved
 
 | Action                         | File                                              |
@@ -201,23 +224,3 @@ Set these variables in your deployment platform:
 | Upload returns 415                            | File is not WebP, JPEG, PNG or AVIF       | Convert the image; the type is checked from the file signature            |
 | Upload returns 413                            | File is larger than 5 MB                  | Downscale before uploading                                                |
 | Build fails with type errors                  | Stale install                             | `bun install`                                                             |
-
----
-
-## Step 8 — Configure Lemon Squeezy Webhooks
-
-To capture sandbox payment events and fulfill orders automatically, setup the webhook endpoint:
-
-1. **Expose Local Development Port:** Expose port 3000 using ngrok or similar tunneling tools:
-   ```bash
-   bunx ngrok http 3000
-   ```
-2. **Register URL in Dashboard:**
-   - Go to your Lemon Squeezy Dashboard → **Settings ➔ Webhooks**.
-   - Click **+ Add Webhook**.
-   - **Callback URL**:
-     - Development: `https://<your-ngrok-subdomain>.ngrok-free.dev/api/webhooks/lemonsqueezy`
-     - Production: `https://<your-domain>/api/webhooks/lemonsqueezy`
-   - **Signing Secret**: Set the exact same string configured in your `LEMON_SQUEEZY_WEBHOOK_SECRET` variable.
-   - **Events**: Check the **`order_created`** event.
-   - Click **Save**.
