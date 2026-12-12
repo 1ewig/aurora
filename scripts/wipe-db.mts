@@ -2,54 +2,34 @@
  * wipe-db.mts
  * ===========
  *
- * Drops Better Auth schema and all public database tables.
- * Inverse of setup-db.js + create-tables.sql.
- * Useful for a clean wipe before re-running upload-and-seed.mts.
+ * Drops the Better Auth schema and every public database table.
+ * Inverse of setup-db.mts + create-tables.sql. Useful before a clean
+ * upload-and-seed.mts run.
  *
  * Usage:
- *   bun scripts/wipe-db.mts
+ *   bun scripts/wipe-db.mts --yes            # drop everything
+ *   bun scripts/wipe-db.mts --yes --storage  # also clear media objects
  */
 
 import { Client } from "pg";
-import * as fs from "fs";
-import * as path from "path";
+import { loadDotenv } from "./lib/env-file.mts";
+import { clearMedia, createStorageClient } from "./lib/storage.mts";
 
-const projectJsonPath = path.resolve(
-  process.cwd(),
-  ".insforge",
-  "project.json",
-);
-const dotenvPath = path.resolve(process.cwd(), ".env.local");
-
-if (!fs.existsSync(projectJsonPath)) {
+const args = process.argv.slice(2);
+if (!args.includes("--yes")) {
   console.error(
-    "Error: .insforge/project.json not found.\n" +
-      "Run `bunx @insforge/cli create` or `bunx @insforge/cli link` first.",
+    "Refusing to wipe the database without confirmation.\n" +
+      "Re-run with: bun scripts/wipe-db.mts --yes",
   );
   process.exit(1);
 }
 
-const _projectJson = JSON.parse(fs.readFileSync(projectJsonPath, "utf-8"));
+loadDotenv(`${process.cwd()}/.env.local`);
 
-if (fs.existsSync(dotenvPath)) {
-  const envConfig = fs.readFileSync(dotenvPath, "utf-8");
-  for (const line of envConfig.split("\n")) {
-    const match = line.match(/^\s*([\w.-]+)\s*=\s*(.*)?\s*$/);
-    if (match) {
-      const key = match[1];
-      let value = match[2] || "";
-      value = value.trim();
-      if (value.startsWith('"') && value.endsWith('"')) {
-        value = value.slice(1, -1);
-      }
-      process.env[key] = value;
-    }
-  }
-}
-
-const DATABASE_URL = process.env.DATABASE_URL;
+const DATABASE_URL =
+  process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
 if (!DATABASE_URL) {
-  console.error("Error: DATABASE_URL not found in .env.local");
+  console.error("Error: DATABASE_URL_UNPOOLED not found in .env.local");
   process.exit(1);
 }
 
@@ -85,7 +65,6 @@ async function wipe() {
   }
 
   console.log("  Dropping helper functions...");
-  await client.query(`DROP FUNCTION IF EXISTS public.requesting_user_id()`);
   await client.query(
     `DROP FUNCTION IF EXISTS public.update_updated_at_column()`,
   );
@@ -94,6 +73,13 @@ async function wipe() {
   await client.query(`DROP SCHEMA IF EXISTS better_auth CASCADE`);
 
   await client.end();
+
+  if (args.includes("--storage")) {
+    console.log("\n  Clearing media objects...");
+    const removed = await clearMedia(createStorageClient());
+    console.log(`  ${removed} object(s) removed.`);
+  }
+
   console.log("\n=== Wipe completed successfully. ===\n");
 }
 

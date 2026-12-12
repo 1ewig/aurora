@@ -3,21 +3,30 @@
  * ===================
  *
  * First-time setup / Wiping & Seeding script:
- * - Verifies and wipes/recreates the five storage buckets (product-media, lookbook-media, editorial-media, material-media, category-media)
- * - Drops and rebuilds all database tables (products, product_images, product_sizes, product_details, product_keywords, orders, processed_webhooks, product_reservations, lookbook_slides, editorial_content, materials, categories)
- * - Recursively scans and uploads all local assets to storage
- * - Seeds all catalog, lookbook slides, editorial content, hero slides, and categories into the database
+ * - Clears the media prefixes in the `aurora-media` bucket (unless --catalog-only)
+ * - Drops and rebuilds all catalog tables from scripts/create-tables.sql
+ * - Recursively scans public/images and uploads every asset that is missing
+ * - Seeds catalog, lookbook slides, editorial content, materials and categories
  *
  * Usage:
- *   bun scripts/upload-and-seed.mts
+ *   bun scripts/upload-and-seed.mts                # fresh seed (wipes catalog + media)
+ *   bun scripts/upload-and-seed.mts --catalog-only # keep orders, webhooks, materials
  */
 
-import { createAdminClient } from "@insforge/sdk";
-import { Client } from "pg";
 import * as fs from "fs";
 import * as fsPromises from "fs/promises";
 import * as path from "path";
-import { execSync } from "child_process";
+import { Client } from "pg";
+import { loadDotenv } from "./lib/env-file.mts";
+import {
+  MEDIA_PREFIXES,
+  buildStorageUrl,
+  clearMedia,
+  createStorageClient,
+  listKeys,
+  localPathToKey,
+  putFile,
+} from "./lib/storage.mts";
 
 // Reads the static definitions.
 import {
@@ -35,44 +44,16 @@ import { categoryDataList } from "../src/data/categories";
 //  Credential loading
 // ════════════════════════════════════════════════════════
 
-const projectJsonPath = path.resolve(
-  process.cwd(),
-  ".insforge",
-  "project.json",
-);
 const dotenvPath = path.resolve(process.cwd(), ".env.local");
+loadDotenv(dotenvPath);
 
-if (!fs.existsSync(projectJsonPath)) {
-  console.error(
-    "Error: .insforge/project.json not found.\n" +
-      "Run `bunx @insforge/cli create` or `bunx @insforge/cli link` first.",
-  );
-  process.exit(1);
-}
-
-const projectJson = JSON.parse(fs.readFileSync(projectJsonPath, "utf-8"));
-const ossHost: string = projectJson.oss_host;
-const apiKey: string = projectJson.api_key;
-
-if (fs.existsSync(dotenvPath)) {
-  const envConfig = fs.readFileSync(dotenvPath, "utf-8");
-  for (const line of envConfig.split("\n")) {
-    const match = line.match(/^\s*([\w.-]+)\s*=\s*(.*)?\s*$/);
-    if (match) {
-      const key = match[1];
-      let value = match[2] || "";
-      value = value.trim();
-      if (value.startsWith('"') && value.endsWith('"')) {
-        value = value.slice(1, -1);
-      }
-      process.env[key] = value;
-    }
-  }
-}
-
-const DATABASE_URL = process.env.DATABASE_URL;
+const DATABASE_URL =
+  process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
 if (!DATABASE_URL) {
-  console.error("Error: DATABASE_URL not found in .env.local");
+  console.error(
+    "Error: DATABASE_URL_UNPOOLED (or DATABASE_URL) not found in .env.local.\n" +
+      "Run scripts/neon-bootstrap.mts first.",
+  );
   process.exit(1);
 }
 
@@ -96,67 +77,12 @@ addProducts(featuredProducts);
 addProducts(allProducts);
 const uniqueProducts = Array.from(productMap.values());
 
-// ════════════════════════════════════════════════════════
-//  Buckets Configuration
-// ════════════════════════════════════════════════════════
-
-const BUCKETS = {
-  products: "product-media",
-  lookbook: "lookbook-media",
-  editorial: "editorial-media",
-  materials: "material-media",
-  categories: "category-media",
-};
-
-function getBucketAndKey(localRelPath: string): {
-  bucket: string;
-  storageKey: string;
-} {
-  if (localRelPath.startsWith("/images/lookbook/")) {
-    return {
-      bucket: BUCKETS.lookbook,
-      storageKey: localRelPath.replace(/^\/images\/lookbook\//, ""),
-    };
-  } else if (localRelPath.startsWith("/images/editorial/")) {
-    return {
-      bucket: BUCKETS.editorial,
-      storageKey: localRelPath.replace(/^\/images\/editorial\//, ""),
-    };
-  } else if (localRelPath.startsWith("/images/materials/")) {
-    return {
-      bucket: BUCKETS.materials,
-      storageKey: localRelPath.replace(/^\/images\/materials\//, ""),
-    };
-  } else if (localRelPath.startsWith("/images/categories/")) {
-    return {
-      bucket: BUCKETS.categories,
-      storageKey: localRelPath.replace(/^\/images\/categories\//, ""),
-    };
-  } else {
-    const key = localRelPath.replace(/^\/images\//, "");
-    return {
-      bucket: BUCKETS.products,
-      storageKey: key,
-    };
-  }
-}
-
-function getMimeType(filePath: string): string {
-  const ext = path.extname(filePath).toLowerCase();
-  const mime: Record<string, string> = {
-    ".webp": "image/webp",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".png": "image/png",
-    ".svg": "image/svg+xml",
-    ".gif": "image/gif",
-  };
-  return mime[ext] || "application/octet-stream";
-}
-
-function buildStorageUrl(bucketName: string, bucketKey: string): string {
-  const encodedKey = bucketKey.split("/").map(encodeURIComponent).join("%2F");
-  return `${ossHost}/api/storage/buckets/${bucketName}/objects/${encodedKey}`;
+function resolveFullPath(localRelPath: string): string {
+  return path.resolve(
+    process.cwd(),
+    "public",
+    localRelPath.replace(/^\//, ""),
+  );
 }
 
 async function runConcurrent<T>(
@@ -187,53 +113,28 @@ async function runConcurrent<T>(
 
 type ImageResult = {
   url: string | null;
-  status: "uploaded" | "exists" | "fallback" | "missing";
+  status: "uploaded" | "exists" | "missing";
 };
 
 async function resolveImage(
-  admin: ReturnType<typeof createAdminClient>,
+  s3: ReturnType<typeof createStorageClient>,
   localRelPath: string,
-  existingKeys: Record<string, Set<string>>,
+  existingKeys: Set<string>,
 ): Promise<ImageResult> {
-  const fullPath = path.resolve(
-    process.cwd(),
-    "public",
-    localRelPath.replace(/^\//, ""),
-  );
+  const key = localPathToKey(localRelPath);
 
-  const { bucket, storageKey } = getBucketAndKey(localRelPath);
-
-  if (existingKeys[bucket]?.has(storageKey)) {
-    return { url: buildStorageUrl(bucket, storageKey), status: "exists" };
+  if (existingKeys.has(key)) {
+    return { url: buildStorageUrl(key), status: "exists" };
   }
 
-  let buffer: Buffer;
-  try {
-    buffer = fs.readFileSync(fullPath);
-  } catch {
+  const fullPath = resolveFullPath(localRelPath);
+  if (!fs.existsSync(fullPath)) {
     return { url: null, status: "missing" };
   }
-  const mimeType = getMimeType(fullPath);
 
-  try {
-    const blob = new Blob([buffer as BlobPart], { type: mimeType });
-    const { data, error } = await admin.storage
-      .from(bucket)
-      .upload(storageKey, blob);
-
-    if (error) {
-      return { url: buildStorageUrl(bucket, storageKey), status: "fallback" };
-    }
-
-    const url = data?.url;
-    if (!url) {
-      return { url: buildStorageUrl(bucket, storageKey), status: "fallback" };
-    }
-
-    return { url, status: "uploaded" };
-  } catch {
-    return { url: buildStorageUrl(bucket, storageKey), status: "fallback" };
-  }
+  await putFile(s3, key, fullPath);
+  existingKeys.add(key);
+  return { url: buildStorageUrl(key), status: "uploaded" };
 }
 
 // ════════════════════════════════════════════════════════
@@ -250,96 +151,17 @@ async function seed() {
     console.log("\n=== Mode: Setup / Fresh seed (wipe & re-create all) ===\n");
   }
 
-  console.log("Initializing InsForge admin client...");
-  const admin = createAdminClient({ baseUrl: ossHost, apiKey });
+  const s3 = createStorageClient();
 
-  // Verify and prepare all five storage buckets (in parallel)
-
-  const existingKeys: Record<string, Set<string>> = {};
-
-  const bucketsList = execSync(`bunx @insforge/cli storage buckets`, {
-    encoding: "utf-8",
-  });
-
-  async function prepareBucket(bucketName: string) {
-    console.log(`Verifying storage bucket "${bucketName}"...`);
-    let bucketExists = bucketsList.includes(bucketName);
-    let hasData = false;
-
-    if (bucketExists) {
-      try {
-        const { data: listData } = await admin.storage
-          .from(bucketName)
-          .list({ limit: 1 });
-        const objects = (listData as any)?.data || (listData as any)?.objects;
-        if (objects && objects.length > 0) {
-          hasData = true;
-        }
-      } catch (err: any) {
-        console.warn(
-          `Warning checking bucket "${bucketName}" status: ${err.message || err}`,
-        );
-      }
-    }
-
-    if (!bucketExists) {
-      console.log(`Bucket "${bucketName}" does not exist. Creating it...`);
-      try {
-        const createOut = execSync(
-          `bunx @insforge/cli storage create-bucket ${bucketName}`,
-          { encoding: "utf-8" },
-        );
-        console.log(createOut);
-      } catch (err: any) {
-        console.error(
-          `Failed to create bucket "${bucketName}" via CLI:`,
-          err.message || err,
-        );
-        process.exit(1);
-      }
-    } else if (hasData) {
-      console.log(
-        `Bucket "${bucketName}" has existing data. Wiping and recreating bucket...`,
-      );
-      try {
-        execSync(`bunx @insforge/cli storage delete-bucket ${bucketName}`, {
-          input: "y\n",
-          encoding: "utf-8",
-        });
-      } catch (err: any) {
-        console.warn(`Note on bucket "${bucketName}": ${err.message || err}`);
-      }
-      try {
-        const createOut = execSync(
-          `bunx @insforge/cli storage create-bucket ${bucketName}`,
-          { encoding: "utf-8" },
-        );
-        console.log(createOut);
-      } catch {
-        // Bucket might already exist, ignore if so
-      }
-    }
-
-    // Populate existing keys
-    const keys = new Set<string>();
-    try {
-      const { data: listData } = await admin.storage
-        .from(bucketName)
-        .list({ limit: 1000 });
-      const objects =
-        (listData as any)?.data || (listData as any)?.objects || [];
-      for (const obj of objects) {
-        keys.add(obj.key);
-      }
-    } catch (err: any) {
-      console.warn(
-        `Warning pre-populating keys for bucket "${bucketName}": ${err.message || err}`,
-      );
-    }
-    existingKeys[bucketName] = keys;
+  if (!catalogOnly) {
+    console.log(
+      `Clearing media under ${MEDIA_PREFIXES.join(", ")} in the bucket...`,
+    );
+    const cleared = await clearMedia(s3);
+    console.log(`  ${cleared} object(s) removed.`);
   }
 
-  await Promise.all(Object.values(BUCKETS).map(prepareBucket));
+  const existingKeys = await listKeys(s3);
 
   // Collect all unique image paths from data structures
   const allImagePaths = new Set<string>();
@@ -410,7 +232,7 @@ async function seed() {
     allImagePaths.add(img);
   }
 
-  console.log(`\nResolving ${allImagePaths.size} images across buckets...\n`);
+  console.log(`\nResolving ${allImagePaths.size} images in the bucket...\n`);
 
   const urlMap = new Map<string, string>();
 
@@ -419,7 +241,7 @@ async function seed() {
   let missing = 0;
 
   await runConcurrent(Array.from(allImagePaths), 25, async (localPath) => {
-    const { url, status } = await resolveImage(admin, localPath, existingKeys);
+    const { url, status } = await resolveImage(s3, localPath, existingKeys);
     const label = localPath.replace(/^\/images\//, "");
 
     if (url) {
@@ -434,10 +256,6 @@ async function seed() {
       case "exists":
         exists++;
         console.log(`  ○ ${label} (exists)`);
-        break;
-      case "fallback":
-        exists++;
-        console.log(`  ○ ${label} (fallback)`);
         break;
       case "missing":
         missing++;
