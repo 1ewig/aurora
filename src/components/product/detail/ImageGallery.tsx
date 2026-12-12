@@ -8,7 +8,6 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import Image from "next/image";
-import { getStorageUrl } from "@/utils/insforge";
 import { cn } from "@/utils/cn";
 
 interface ImageGalleryProps {
@@ -20,11 +19,11 @@ interface ImageGalleryProps {
 export function ImageGallery({ images, altText }: ImageGalleryProps) {
   const [activeIndex, setActiveIndex] = useState(0);
 
-  // If there are no additional images, degrade gracefully to a single image
+  // If there are no additional images, degrade gracefully to a single bundle asset
   const galleryImages =
     images && images.length > 0
       ? images
-      : [getStorageUrl("/images/products/hero-product-1.webp")];
+      : ["/images/products/hero-product-1.webp"];
 
   return (
     <div className="flex flex-col gap-4 w-full">

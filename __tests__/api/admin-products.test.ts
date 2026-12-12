@@ -18,12 +18,9 @@ vi.mock("next/cache", () => ({
   revalidateTag: mockRevalidateTag,
 }));
 
-vi.mock("@insforge/sdk", () => ({
-  createAdminClient: vi.fn(() => ({
-    storage: {
-      from: vi.fn(() => ({ remove: vi.fn().mockResolvedValue(undefined) })),
-    },
-  })),
+vi.mock("@/utils/storage.server", () => ({
+  uploadObject: vi.fn().mockResolvedValue({ key: "products/p1/x.webp", url: "https://storage.test/aurora-media/products/p1/x.webp" }),
+  deleteObject: vi.fn().mockResolvedValue(undefined),
 }));
 
 function req(

@@ -14,9 +14,23 @@ const z =
   zNamespace;
 
 /**
+ * Hostname of the configured storage endpoint, or null when it is not set.
+ * Read on every call so tests and both runtimes see the current value.
+ */
+function storageHostname(): string | null {
+  const base = process.env.NEXT_PUBLIC_STORAGE_BASE_URL;
+  if (!base) return null;
+  try {
+    return new URL(base).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Validates that an image path or URL is safe:
  * - Safe internal static image paths (/images/...)
- * - HTTPS URLs from approved storage/media hosts (*.insforge.app, localhost, vercel.app)
+ * - HTTPS URLs from the configured storage host, localhost or Vercel previews
  * - Rejects javascript:, data:, file:, http:, and invalid protocols.
  */
 export function isValidMediaUrl(url: string): boolean {
@@ -34,13 +48,12 @@ export function isValidMediaUrl(url: string): boolean {
       const parsed = new URL(trimmed);
       if (parsed.protocol !== "https:") return false;
       const host = parsed.hostname.toLowerCase();
+      const storageHost = storageHostname();
       return (
-        host.endsWith(".insforge.app") ||
-        host === "insforge.app" ||
+        (storageHost !== null && host === storageHost) ||
         host.endsWith(".vercel.app") ||
         host === "localhost" ||
-        host === "127.0.0.1" ||
-        host.includes("insforge")
+        host === "127.0.0.1"
       );
     } catch {
       return false;
@@ -61,7 +74,7 @@ export const mediaUrlSchema = z
   .max(1000, "Image URL is too long")
   .refine(isValidMediaUrl, {
     message:
-      "Media URL must be a valid https:// URL (*.insforge.app) or an internal /images/ path",
+      "Media URL must be a valid https:// URL from the media host or an internal /images/ path",
   });
 
 export const productSizeSchema = z

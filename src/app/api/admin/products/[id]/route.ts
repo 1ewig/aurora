@@ -16,19 +16,14 @@ import { NextResponse } from "next/server";
 import { withTransaction } from "@/utils/db";
 import { requireAdmin } from "@/utils/admin";
 import { logAudit } from "@/utils/audit";
-import { createAdminClient } from "@insforge/sdk";
-import { getStorageKeyFromUrl } from "@/utils/insforge";
+import { deleteObject } from "@/utils/storage.server";
+import { urlToStorageKey } from "@/utils/storage-url";
 import { revalidateTag } from "next/cache";
 import { rethrowIfDynamicServerError } from "@/utils/errors";
 import { updateProductSchema } from "@/utils/schemas";
 
-const admin = createAdminClient({
-  baseUrl: process.env.NEXT_PUBLIC_INSFORGE_URL || "",
-  apiKey: process.env.INSFORGE_API_KEY || "",
-});
-
 /**
- * Deletes a storage object from InsForge if no other product references it.
+ * Deletes a storage object if no other product references it.
  * Checks both the main product image column AND product_images gallery rows
  * to avoid removing images shared by multiple products.
  */
@@ -44,10 +39,10 @@ async function deleteUnusedImage(client: any, url: string, productId: string) {
 
   const count = rows && rows[0] ? parseInt(rows[0].count, 10) : 0;
   if (count === 0) {
-    const storageKey = getStorageKeyFromUrl(url);
+    const storageKey = urlToStorageKey(url);
     if (storageKey) {
       try {
-        await admin.storage.from("product-media").remove(storageKey);
+        await deleteObject(storageKey);
       } catch (err) {
         console.warn(`Failed to delete storage key "${storageKey}":`, err);
       }

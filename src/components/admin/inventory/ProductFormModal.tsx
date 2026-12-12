@@ -217,7 +217,6 @@ export function ProductFormModal({
                   formDescription={form.formDescription}
                   onFormDescriptionChange={form.setFormDescription}
                   uploading={form.uploading}
-                  isReady={form.isReady}
                   mainImageUrl={form.mainImageUrl}
                   onUpload={form.handleUpload}
                   galleryUrls={form.galleryUrls}

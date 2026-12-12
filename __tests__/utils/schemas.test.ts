@@ -4,7 +4,7 @@
  * Tests for Zod validation schemas and media URL sanitization.
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeAll } from "vitest";
 import {
   isValidMediaUrl,
   createProductSchema,
@@ -13,14 +13,32 @@ import {
   updateOrderStatusSchema,
 } from "@/utils/schemas";
 
+const STORAGE_BASE_URL =
+  "https://br-green-wind-aq6o3rd6.storage.c-8.us-east-1.aws.neon.tech";
+const STORAGE_URL = `${STORAGE_BASE_URL}/aurora-media/products/shirt.webp`;
+const SECOND_STORAGE_URL = `${STORAGE_BASE_URL}/aurora-media/products/shirt-2.webp`;
+
+beforeAll(() => {
+  process.env.NEXT_PUBLIC_STORAGE_BASE_URL = STORAGE_BASE_URL;
+});
+
 describe("isValidMediaUrl", () => {
-  it("accepts valid InsForge storage HTTPS URLs", () => {
+  it("accepts URLs from the configured storage host", () => {
+    expect(isValidMediaUrl(STORAGE_URL)).toBe(true);
+    expect(
+      isValidMediaUrl(`${STORAGE_BASE_URL}/aurora-media/lookbook/slide.webp`),
+    ).toBe(true);
+  });
+
+  it("rejects hosts that are not the media host", () => {
+    expect(isValidMediaUrl("https://media.example.com/x.webp")).toBe(false);
+    expect(isValidMediaUrl("https://evil-cdn.example.com/img.jpg")).toBe(false);
+    // A lookalike subdomain must not pass a suffix check.
     expect(
       isValidMediaUrl(
-        "https://4eu5wk8i.us-east.insforge.app/api/storage/buckets/product-media/objects/test.webp",
+        "https://br-green-wind-aq6o3rd6.storage.c-8.us-east-1.aws.neon.tech.evil.com/x.webp",
       ),
-    ).toBe(true);
-    expect(isValidMediaUrl("https://insforge.app/storage/img.jpg")).toBe(true);
+    ).toBe(false);
   });
 
   it("accepts safe internal root-relative image paths", () => {
@@ -46,16 +64,13 @@ describe("createProductSchema", () => {
     category: "Trousers",
     price: 350,
     badge: "New",
-    image:
-      "https://4eu5wk8i.us-east.insforge.app/api/storage/buckets/product-media/objects/shirt.webp",
+    image: STORAGE_URL,
     altText: "Silk shirt in black",
     span: "2",
     aspectRatio: "3/4",
     description:
       "A finely tailored silk shirt crafted from 100% mulberry silk.",
-    images: [
-      "https://4eu5wk8i.us-east.insforge.app/api/storage/buckets/product-media/objects/shirt-2.webp",
-    ],
+    images: [SECOND_STORAGE_URL],
     sizes: [{ size: "M", stock: 12 }],
     details: ["100% silk", "Dry clean only"],
   };
