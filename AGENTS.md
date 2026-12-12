@@ -34,7 +34,7 @@ Key patterns:
 
 ## Architecture
 
-- **`docs/SUMMARY.md` is the single architecture reference** — read it before modifying anything: mental model, domain models, routing, API map, and the mandatory conventions in §9. Keep it in sync when architecture, routes, or schema change.
+- **`docs/ARCHITECTURE.md` is the single architecture reference** — read it before modifying anything: the product surfaces, stack, code layout, routing and access control, data model, checkout flow, auth, caching, and the conventions in §10. Keep it in sync when architecture, routes, or schema change.
 - **4-layer unidirectional**: Page (server) → `XxxClient.tsx` (client bridge) → Hooks/Stores → Presentational (pure props, zero store/hook imports)
 - **`@/` alias** → `src/`
 - **No ORM**: raw `pg` Pool via `@/utils/db`, parameterized `$1, $2`
