@@ -19,8 +19,7 @@ Thumbs.db
 # Neon CLI context
 .neon
 
-# Legacy InsForge & AI agent skills
-.insforge
+# AI agent config dirs
 .agent
 .agents
 .augment

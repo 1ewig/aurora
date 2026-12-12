@@ -6,8 +6,8 @@
  * products with image upload, size/stock management, and detail bullets.
  *
  * Uses useAdminProductsQuery for the product list and useSaveProductMutation
- * / useDeleteProductMutation for mutations. Image uploads go to the
- * InsForge 'product-media' storage bucket.
+ * / useDeleteProductMutation for mutations. Image uploads go to the media
+ * bucket through POST /api/admin/media.
  */
 
 import { InventoryClient } from "@/components/admin/inventory/InventoryClient";

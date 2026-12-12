@@ -2,8 +2,8 @@
  * Aurora — src/utils/cleanup.ts
  *
  * Housekeeping for the two tables that accumulate rows: expired checkout
- * reservations and old rate-limit windows. InsForge ran this from scheduled
- * database jobs; Neon's pg_cron only runs while the compute is awake, so the
+ * reservations and old rate-limit windows. A scheduled database job used to
+ * do this; Neon's pg_cron only runs while the compute is awake, so the
  * checkout route sweeps instead — after the response, and only on a small
  * share of requests.
  *

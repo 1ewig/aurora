@@ -1,7 +1,0 @@
-# Aurora — InsForge project configuration
-#
-# Backend infrastructure settings: storage only.
-# Auth is handled by Better Auth (not InsForge).
-
-[storage]
-max_file_size_mb = 50

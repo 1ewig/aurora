@@ -116,7 +116,7 @@ Detailed engineering specifications, database schemas, and coding guidelines liv
 | :------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------- |
 | **[System Architecture Guide (`docs/SUMMARY.md`)](docs/SUMMARY.md)**                        | Single architecture reference: domain invariants, routing blueprints, concurrency lifecycles, and engineering rules. |
 | **[Coding Standards (`docs/CODING_STANDARDS.md`)](docs/CODING_STANDARDS.md)**               | Layer contracts, styling tokens, Framer Motion presets, and code cleanliness rules.                                  |
-| **[Backend & Deployment Guide (`docs/BACKEND_DEPLOYMENT.md`)](docs/BACKEND_DEPLOYMENT.md)** | PostgreSQL setup, InsForge storage buckets, Brevo SMTP configuration, and seeding pipelines.                         |
+| **[Backend & Deployment Guide (`docs/BACKEND_DEPLOYMENT.md`)](docs/BACKEND_DEPLOYMENT.md)** | Neon Postgres and object storage setup, Brevo SMTP configuration, and seeding pipelines.                            |
 | **[Performance Rationale (`docs/performance-analysis.md`)](docs/performance-analysis.md)**  | In-depth Core Web Vitals analysis, bundle sizes, caching strategies, and database query optimizations.               |
 
 ---

@@ -455,7 +455,7 @@ async function main() {
   if (options.writeEnv) {
     step(`Writing ${Object.keys(envValues).length} values to .env.local`);
     upsertEnvFile(ENV_PATH, envValues);
-    ok(".env.local updated (other keys preserved; InsForge keys left in place)");
+    ok(".env.local updated (other keys preserved)");
   } else {
     step("Skipping .env.local (--no-env). Values:");
     for (const [key, value] of Object.entries(envValues)) {
@@ -472,8 +472,8 @@ async function main() {
   endpoint  ${base}
 
 Next:
-  bun scripts/setup-db.js        # after the schema is ported off InsForge
-  bun scripts/upload-and-seed.mts
+  bun run db:setup     # Better Auth schema + create-tables.sql
+  bun run db:seed      # upload media and seed the catalog
 `);
 }
 
